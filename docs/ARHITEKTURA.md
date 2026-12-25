@@ -1,0 +1,77 @@
+# Arhitektura (verzija 0.4)
+
+## Moduli
+
+```
+GUI  ->  Plugin (JUCE)  ->  Engines (čist C++20, bez JUCE-a)
+              |
+          Parameters (APVTS, preseti)
+```
+
+Zavisnosti idu samo udesno. Motori ne znaju za JUCE, GUI ni format plugina, pa se testiraju samostalno.
+
+## Tok signala
+
+`ulaz -> Input -> [Resonator, Reverb i Cloud preko Routing-a] -> Wet -> limiter -> Dry/Wet -> Output`
+
+Motore i rutiranje povezuje `Source/Core/HarmonicSpaceCore.h`.
+
+Limiter djeluje samo na wet signal. Funkcija `connect()` računa pojačanja svih veza, a dijagram u prozoru crta iste vrijednosti.
+
+## Harmonic Resonator
+
+Svaki parcijal je kompleksni jednopolni rezonator, posebno za lijevi i desni kanal:
+
+`z[t] = r·e^(jω)·z[t-1] + g·x[t]`, izlaz je `Re(z)`.
+
+- Promjena frekvencije ili trajanja ne mijenja trenutnu veličinu `z`, pa pitch bend i kretanje nemaju skokove.
+- Panorama djeluje na ulazu rezonatora, iz istog razloga. Nivo parcijala djeluje na izlazu, sa postepenim prelazom, pa se modulacija čuje odmah i kad je Decay dug.
+- `r` se računa iz T60, pa je trajanje isto na svakoj frekvenciji uzorkovanja.
+- Koeficijenti se osvježavaju na 64 uzorka, po satu nezavisnom od veličine bafera.
+- Parcijali iznad 20 kHz (ili 0,45 fs) se ne računaju. Sistem je linearan, pa mu oversampling ne treba. Trebaće nelinearnim efektima.
+
+**Glasovi:** 32 držane note, do 32 repa i 8 mjesta za kratko gašenje (30 ms). Kad repova ima previše, prvo se gasi najtiši. Kad je pritisnuto više od 32 note, gasi se najstarija. Otpuštena nota više ne sluša ulaz, ali zvoni po parametru Release.
+
+## Sympathetic Reverb
+
+- **Mreža:** do 128 kompleksnih rezonatora, raspoređenih po odsviranim notama. Kad ih ponestane, prvo se koriste najtiši otpušteni, pa najviši harmonici držanih nota.
+- **Prostor:** rane refleksije (10 po kanalu), 4 allpass difuzora po kanalu i FDN sa 16 linija i Hadamardovom matricom. Pojačanje svake linije računa se iz Decay-a, a filter iz trajanja visokih frekvencija na 5 kHz, pa je rezultat isti na svakoj frekvenciji uzorkovanja.
+- **Povratna veza** kasni tačno 64 uzorka, pa zvuk ne zavisi od veličine bafera. Signal se za svaki mod vraća u fazi i dijeli pojačanjem mreže na toj frekvenciji.
+- **Zaštita od mikrofonije:** povratni signal nikad nije jači od -18 dB u odnosu na posljednji nivo ulaza, a ta granica i sama opada. Zato se rep uvijek gasi, osim u režimima Infinite i Freeze, gdje se namjerno zadržava. `tanh` dodatno ograničava petlju.
+- Kad je reverb isključen, ne računa se. Linije se prije toga isprazne, da se stari rep ne vrati.
+
+## Spectral Cloud
+
+- **Spektar:** STFT sa prozorom od oko 43 ms (2048 uzoraka na 48 kHz, 8192 na 192 kHz) i preklapanjem od 75 %. Oba kanala idu kroz jedan FFT. Za svaki bin se mjeri tačna frekvencija, a zvuk se ponovo gradi sa neprekidnim fazama, pa zamrznut zvuk nema petlju.
+- **Opterećenje:** jedan okvir je podijeljen u osam koraka na osam uzastopnih blokova od 64 uzorka, da mali baferi nemaju skokove.
+- **Zrna:** do 64 istovremeno, iz snimka posljednje 4 sekunde. Zrno se ne pokreće ako bi brzom reprodukcijom prestiglo snimak. Povratna veza je normalizovana prema broju preklopljenih zrna i ograničena sa `tanh`.
+- **Nivo:** podešen za tonski zvuk (+1,4 dB). Čist šum izlazi oko 3 dB tiši.
+
+## ADSR i modulacija
+
+ADSR je poseban za svaki glas i množi njegov izlaz: `1 - Amount + Amount × env`. `Source/Modulation/ModMatrix.h` sadrži 4 LFO-a i 8 veza. Računa se na 64 uzorka, na istom satu kao rezonator, i dodaje na vrijednosti kontrola. Sinhronizovani LFO prati poziciju pjesme dok DAW svira. Skokovi (Square, S&H) su izglađeni na 3 ms.
+
+Redosljed u listama izvora, odredišta i oblika čuva se u projektima, pa se nove stavke dodaju samo na kraj.
+
+## Audio nit
+
+Bez alokacija, zaključavanja i rada sa fajlovima. Parametri se čitaju iz atomičnih vrijednosti, a prikaz dobija podatke kroz atomične nizove. MIDI se primjenjuje na tačnom uzorku.
+
+## Plan
+
+| Verzija | Sadržaj | Stanje |
+|---|---|---|
+| 0.1 | Okvir, Harmonic Resonator, 5 preseta + Init | urađeno |
+| 0.2 | ADSR, 4 LFO-a, matrica modulacije, 3 nova preseta | urađeno |
+| 0.3 | Sympathetic Reverb, rutiranje za dva motora, 5 novih preseta | urađeno |
+| 0.4 | Spectral Cloud, rutiranje za tri motora, 5 novih preseta | urađeno |
+| 0.45 | Morph, akordi i skale, Bloom, intervali | |
+| 0.5 | Sekvencer, gate, arpeđator, makroi, Random | |
+| 0.6 | Master efekti, korisnički preseti, MIDI Learn, MPE | |
+| 1.0 | Završni izgled i optimizacija | |
+
+## Još nije urađeno u prvom motoru
+
+Pojedinačno podešavanje svakog od 64 parcijala, glide i MPE po noti.
+
+ID-jevi parametara u `Parameters.cpp` čuvaju se u projektima i ne smiju se mijenjati.

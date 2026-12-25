@@ -1,0 +1,92 @@
+# HARMONIC SPACE 0.4
+
+MIDI određuje harmonike, a ulazni zvuk ih pobuđuje. Ova verzija sadrži sva tri motora: **Harmonic Resonator**, **Sympathetic Reverb** i **Spectral Cloud**, uz ADSR, modulaciju i rutiranje.
+
+## Pravljenje na Macu
+
+Potrebni su Xcode (App Store, jednom ga otvorite) i CMake 3.22 ili noviji. U Terminalu:
+
+```
+cd putanja/do/HARMONIC_SPACE
+bash build_mac.sh
+```
+
+Skripta preuzima JUCE 8.0.10, pravi AU, VST3 i samostalnu aplikaciju, pokreće testove i Apple `auval`, i instalira pluginove u:
+
+- `~/Library/Audio/Plug-Ins/Components` (AU)
+- `~/Library/Audio/Plug-Ins/VST3` (VST3)
+
+Samostalna aplikacija ostaje u `build/HarmonicSpace_artefacts/Release/Standalone`.
+
+## Logic Pro (AU)
+
+1. Napravite traku sa zvukom koji želite da obradite.
+2. Napravite softversku instrumentalnu traku. U polju za instrument izaberite **AU MIDI-controlled Effects > Harmonic Space**.
+3. U prozoru plugina, gore desno, pod **Side Chain** izaberite traku iz prvog koraka.
+4. Svirajte note na instrumentalnoj traci. Da ne čujete original dvaput, utišajte izlaz prve trake (Output: No Output) ili stavite Dry/Wet na 100 %.
+
+## Drugi DAW-ovi (VST3)
+
+Stavite plugin kao efekat na audio traku, pa MIDI sa druge trake usmjerite na njega. Podešavanje zavisi od DAW-a.
+
+Za probu bez MIDI-ja koristite klavijaturu u dnu prozora dok zvuk svira.
+
+## Sympathetic Reverb
+
+Uključite ga dugmetom **REVERB**, a podesite na stranici **SPACE**.
+
+- **SPACE:** Room, Chamber, Hall, Cathedral i Infinite (rep koji se ne gasi, zaustavlja ga CLEAR). Decay je vrijeme pada za 60 dB.
+- **SYMPATHETIC NETWORK:** do 128 „žica“ naštimovanih na note koje svirate. **Sympathy** na 0 % je običan reverb, a na 100 % u prostor ulazi samo ono što žice pokupe, pa bez note nema zvuka.
+  - **Modes:** broj žica po noti. **Overlap** ih blago raštimava, pa dobijate treperenje.
+  - **Link** povezuje žice, pa pobuđuju jedna drugu i duže zvone. **Feedback** vraća zvuk prostora u žice.
+
+## Spectral Cloud
+
+Uključite ga dugmetom **CLOUD** u vrhu, a podesite na stranici **CLOUD**. Radi i bez MIDI-ja.
+
+- **SPECTRUM**
+  - **FREEZE** zamrzava trenutni zvuk. *Freeze morph* bira između živog i zamrznutog, a *Freeze feed* polako dodaje novi zvuk u zamrznuti.
+  - **Blur** usporava svaku promjenu, **Hold** produžava svaku frekvenciju, **Smear** je razliva na susjedne.
+  - **Shift** pomjera sve frekvencije za isti broj Hz (zvuk postaje neharmoničan), a **Pitch** transponuje u polutonovima.
+  - **Focus** propušta samo harmonike nota koje svirate. Kad pustite note, ostaje posljednji akord.
+  - **Drift**, **Disperse** i **Rotate** pokreću zvuk: lagano lutanje, kašnjenje po frekvencijama i vrh koji putuje kroz spektar.
+- **GRAINS** sjecka posljednje 3 sekunde zvuka na zrna. **Mix** na 0 % ih isključuje. Rezultat zatim prolazi kroz SPECTRUM.
+- **TEXTURE** daje karakter: Metallic, Glass, Air, Choir, Bell, Shimmer ili Abstract.
+
+Cloud kasni oko 55 ms zbog spektralne obrade. Suvi zvuk ne kasni.
+
+## Rutiranje
+
+Na stranici **ROUTING**:
+
+- **Serial:** Resonator > Reverb > Cloud. Isključeni motori se preskaču.
+- **Parallel:** svaki motor sluša ulaz.
+- **Hybrid:** sami određujete koliko koji motor šalje sljedećem (SENDS).
+
+LEVELS određuje koliko se svaki motor čuje u wet signalu. Dijagram pokazuje stvarne nivoe veza.
+
+U režimu Serial sa uključenim rezonatorom zvuk kreće tek kad svirate notu.
+
+FREEZE u vrhu prozora zamrzava sva tri motora, a onaj na stranici CLOUD samo Cloud.
+
+## ADSR i modulacija
+
+Otvorite stranicu **MOD**.
+
+- **ADSR** oblikuje jačinu svake note. **Amount** određuje koliko: na 0 % zvuk prirodno zvoni, na 100 % ga potpuno vodi ADSR. Kad je Amount visok, Env Release može prekinuti rep prije nego što rezonator utihne.
+- **LFO 1-4:** izaberite oblik i brzinu u Hz (`Free`) ili podjelu takta (`1/4`, `1/8T` ...), koja prati tempo projekta. **NOTE** pokreće LFO iz početka sa svakom notom.
+- **Modulation Matrix:** u svakom redu izaberite izvor, šta se mijenja i koliko (od -100 do 100 %). Ista kontrola može imati više izvora. Odredišta su i kontrole reverba (Space Size, Sympathy, Feedback ...). Dvoklik vraća Amount na 0.
+
+Za početak: `LFO 1` > `Level` > 80 % daje pulsiranje, a `LFO 1` > `Pitch` > 10 % blagi vibrato (kriva je kvadratna, pa male vrijednosti daju fine pomake).
+
+Modulacija je zajednička za sve note. Izvori Envelope, Velocity, Note i Aftertouch prate posljednju notu.
+
+## Windows i Linux
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+Na Linuxu su potrebni razvojni paketi navedeni u `docs/Linux Dependencies.md` u JUCE-u.
