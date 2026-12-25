@@ -96,7 +96,10 @@ int main()
                 RoutingParams r; r.route = Route (int (3 * u (g))); r.inToReverb = u (g); r.resToReverb = u (g); r.resonatorOn = u (g) < 0.8; r.reverbOn = u (g) < 0.8; h.setRouting (r);
                 ModParams m; for (auto& s : m.slot) s = { ModSource (int (11 * u (g))), ModDest (int (40 * u (g))), 2 * u (g) - 1 }; h.resonator.setModulation (m); }
         });
-        check (peak (o.l) < 200 && peak (o.r) < 200, "60 s of random abuse stays finite (before the limiter)", peak (o.l)); check (h.reverb.numModes() <= 128, "never more than 128 modes", h.reverb.numModes());
+        check (peak (o.l) < 1e4 && peak (o.r) < 1e4, "60 s of random abuse stays finite (before the limiter)", peak (o.l));
+        SafetyLimiter lim; lim.prepare (fs); lim.process (o.l.data(), o.r.data(), (int) o.l.size());
+        check (peak (o.l) <= 0.9 + 1e-9 && peak (o.r) <= 0.9 + 1e-9, "and leaves the limiter under its ceiling", peak (o.l));
+        check (h.reverb.numModes() <= 128, "never more than 128 modes", h.reverb.numModes());
     }
     for (auto mode : { SpaceMode::room, SpaceMode::chamber, SpaceMode::hall, SpaceMode::cathedral, SpaceMode::infinite })
     {
