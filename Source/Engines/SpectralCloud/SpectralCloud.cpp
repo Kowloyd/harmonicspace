@@ -114,7 +114,8 @@ void SpectralCloud::updateComb() noexcept
             {
                 if (keys[c][(size_t) n] == 0) continue;
                 const double f0 = 440.0 * std::exp2 ((n - 69 + bendUsed[c] * cur.bendRange) / 12.0) * size / fs;   // in bins
-                for (double f = f0; f < bins - 3; f += f0)
+                int harmonic = 0;     // 128 per note: enough for the ear, and low notes with pitch bend stay cheap
+                for (double f = f0; f < bins - 3 && harmonic < 128; f += f0, ++harmonic)
                     for (int k = std::max (1, (int) f - 2); k <= (int) f + 3; ++k)
                     {
                         const double d = (k - f) / 1.3;

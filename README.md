@@ -1,6 +1,6 @@
-# HARMONIC SPACE 1.0 (razvojna verzija)
+# HARMONIC SPACE 1.0
 
-> **Stanje:** kod na grani `razvoj-1.0` je napisan i pregledan, ali **još nije kompajliran ni testiran**. Posljednja verzija koja je izgrađena i prošla testove je 0.4, na grani `main`.
+> **Stanje:** testirano na Linuxu. Windows verzija se gradi na GitHub-u (Actions > Windows > Run workflow). AU i Mac još nisu isprobani.
 
 MIDI određuje harmonike, a ulazni zvuk ih pobuđuje. Ova verzija sadrži sva tri motora: **Harmonic Resonator**, **Sympathetic Reverb** i **Spectral Cloud**, uz ADSR, modulaciju, rutiranje, harmoniju, ritam i master efekte.
 
@@ -114,6 +114,10 @@ Za početak: `LFO 1` > `Level` > 80 % daje pulsiranje, a `LFO 1` > `Pitch` > 10 
 Modulacija je zajednička za sve note. Izvori Envelope, Velocity, Note i Aftertouch prate posljednju notu.
 
 ## Windows i Linux
+
+Gotov Windows paket: na GitHub-u otvorite Actions > Windows, izaberite posljednju uspješnu gradnju i preuzmite `Harmonic_Space_Windows`. Uputstvo je u paketu.
+
+Za gradnju kod sebe (na Windowsu je potreban Visual Studio 2022 sa C++):
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -1,0 +1,19 @@
+HARMONIC SPACE - Windows (64-bit)
+
+VST3 PLUGIN
+1. Zatvorite DAW.
+2. Kopirajte cijeli folder "Harmonic Space.vst3" u:
+   C:\Program Files\Common Files\VST3
+   (Windows ce traziti administratorsku dozvolu.)
+3. Otvorite DAW i po potrebi pokrenite novo skeniranje pluginova.
+
+KORISCENJE
+Plugin je efekat: stavite ga na audio traku, a MIDI sa druge trake usmjerite na njega.
+Za probu bez MIDI-ja koristite klavijaturu u dnu prozora dok zvuk svira.
+
+SAMOSTALNA APLIKACIJA
+"Harmonic Space.exe" radi bez instalacije. Ulaz i izlaz birate u Options.
+Koristite slusalice, jer mikrofon i zvucnici zajedno mogu mikrofoniti.
+Windows moze prikazati upozorenje jer program nije digitalno potpisan.
+
+Vasi preseti: %APPDATA%\Harmonic Space\Presets

@@ -19,9 +19,9 @@ public:
     void applyPattern (int index);
 
 private:
-    juce::RangedAudioParameter* param (int step, int lane) const { return params[(size_t) step][(size_t) lane]; }
-    float value (int step, int lane) const  { return param (step, lane)->convertFrom0to1 (param (step, lane)->getValue()); }
-    void set (int step, int lane, float realValue);
+    juce::RangedAudioParameter* param (int step, int l) const { return params[(size_t) step][(size_t) l]; }
+    float value (int step, int l) const  { return param (step, l)->convertFrom0to1 (param (step, l)->getValue()); }
+    void set (int step, int l, float realValue);
     void edit (const juce::MouseEvent&, bool first);
     void showLane (int);
     juce::Rectangle<float> cell (int step) const;

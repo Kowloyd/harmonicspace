@@ -459,7 +459,7 @@ void HarmonicSpaceEditor::resized()
         auto in = gr.area.withTrimmedTop (32).reduced (8, 4);
         if (gr.inset >= 0) in.removeFromTop (gr.inset);
         else if (gr.page >= 2) in.removeFromTop (gr.area == texArea ? 60 : 12);
-        if (gr.area == envArea) in.removeFromTop (108);
+        if (gr.page == pageMod && gr.area == envArea) in.removeFromTop (108);
         else if (gr.page == pageMod) in = in.removeFromRight (92).withSizeKeepingCentre (92, 118);
         const int rows = (gr.count + gr.columns - 1) / gr.columns, w = in.getWidth() / gr.columns, h = in.getHeight() / rows;
         for (int i = 0; i < gr.count; ++i)
@@ -483,10 +483,10 @@ void HarmonicSpaceEditor::resized()
     {
         auto& s = slots[(size_t) i];
         const int y = slotTop + 4 + (i % slotsPerView) * slotStep;
-        s.source.box.setBounds (830, y, 104, 28);
-        s.dest.box.setBounds (938, y, 110, 28);
-        s.curve.box.setBounds (1052, y, 50, 28);
-        s.amount.setBounds (1106, y, 66, 28);
+        s.source.box.setBounds (830, y, 98, 28);
+        s.dest.box.setBounds (931, y, 104, 28);
+        s.curve.box.setBounds (1038, y, 68, 28);
+        s.amount.setBounds (1109, y, 64, 28);
     }
 }
 
@@ -602,7 +602,7 @@ void HarmonicSpaceEditor::paintBody (Graphics& g)
     if (page == pageRhythm)
     {
         g.setColour (dim); g.setFont (font (12.0f));
-        g.drawText ("Speed: Resonator, Reverb, Cloud", 605, 341, 140, 26, Justification::centredLeft);
+        g.drawText ("Speed: Res, Rev, Cloud", 605, 341, 140, 26, Justification::centredLeft);
     }
 }
 
@@ -680,8 +680,8 @@ void HarmonicSpaceEditor::paintModulation (Graphics& g)
         g.setColour (dark); g.fillRoundedRectangle (w, 4.0f);
         const auto in = w.reduced (5, 8);
         const auto shape = (hs::LfoShape) roundToInt (param ("lfo" + String (i + 1) + "Shape"));
-        const bool random = shape == hs::LfoShape::sampleHold || shape == hs::LfoShape::smoothRandom;
-        const int cycles = random ? 5 : 1;              // random shapes: a typical stretch
+        const bool isRandom = shape == hs::LfoShape::sampleHold || shape == hs::LfoShape::smoothRandom;
+        const int cycles = isRandom ? 5 : 1;              // random shapes: a typical stretch
         Path q;
         for (int k = 0; k <= 100; ++k)
         {
@@ -691,13 +691,13 @@ void HarmonicSpaceEditor::paintModulation (Graphics& g)
             if (k == 0) q.startNewSubPath (pt); else q.lineTo (pt);
         }
         g.setColour (petrol); g.strokePath (q, PathStrokeType (1.6f));
-        const float px = random ? in.getRight() : in.getX() + in.getWidth() * proc.lfoPhase[(size_t) i].load();
+        const float px = isRandom ? in.getRight() : in.getX() + in.getWidth() * proc.lfoPhase[(size_t) i].load();
         g.setColour (Colours::white);
         g.fillEllipse (Rectangle<float> (7, 7).withCentre ({ px, in.getCentreY() - proc.lfoOutput[(size_t) i].load() * in.getHeight() * 0.5f }));
     }
     g.setColour (dim); g.setFont (font (12.0f));
     g.drawText ("Source", 834, 306, 100, 18, Justification::centredLeft);
-    g.drawText ("Destination", 942, 306, 100, 18, Justification::centredLeft);
-    g.drawText ("Curve", 1052, 306, 50, 18, Justification::centred);
-    g.drawText ("Amount", 1106, 306, 66, 18, Justification::centred);
+    g.drawText ("Destination", 935, 306, 100, 18, Justification::centredLeft);
+    g.drawText ("Curve", 1042, 306, 50, 18, Justification::centred);
+    g.drawText ("Amount", 1109, 306, 64, 18, Justification::centred);
 }

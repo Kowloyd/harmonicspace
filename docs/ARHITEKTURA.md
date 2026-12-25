@@ -1,4 +1,4 @@
-# Arhitektura (verzija 1.0, u razvoju)
+# Arhitektura (verzija 1.0)
 
 ## Moduli
 
@@ -83,7 +83,7 @@ Bez alokacija, zaključavanja i rada sa fajlovima. Parametri se čitaju iz atomi
 | 0.2 | ADSR, 4 LFO-a, matrica modulacije, 3 nova preseta | urađeno |
 | 0.3 | Sympathetic Reverb, rutiranje za dva motora, 5 novih preseta | urađeno |
 | 0.4 | Spectral Cloud, rutiranje za tri motora, 5 novih preseta | urađeno |
-| 1.0 | Morph, akordi, skale, intervali, Bloom, glide, MPE, arpeđator, sekvencer i gate, makroi, Random, MIDI Learn, master efekti, korisnički preseti, 11 novih preseta | napisano, **nije kompajlirano** |
+| 1.0 | Morph, akordi, skale, intervali, Bloom, glide, MPE, arpeđator, sekvencer i gate, makroi, Random, MIDI Learn, master efekti, korisnički preseti, 11 novih preseta | urađeno |
 
 ## Odstupanja od specifikacije
 

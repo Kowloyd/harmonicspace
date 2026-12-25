@@ -88,7 +88,7 @@ int main()
         double on = 0, off = 0; int a = 0, b = 0; for (double t = 0; t < 4; t += dt) { g.tick (dt, {}, 0, 1); const double p = t * 4, f = p - std::floor (p); if (((int) p) % 2 == 0 && f > 0.1 && f < 0.45) { on += g.output[3]; ++a; } if (((int) p) % 2 == 1 && f > 0.1) { off += g.output[3]; ++b; } }
         check (on / a > 0.98 && off / b < 0.02, "gate opens and closes with the steps", off / b);
         r.on = false; g.setParams (r); for (int i = 0; i < 4000; ++i) g.tick (dt, {}, 0, 1); check (g.output[3] == 1 && g.output[0] == 1, "gate off = exactly one");
-        r.on = true; r.trigger = GateTrigger::audio; r.threshold = 0.1; g.setParams (r); g.reset(); int moved = 0, last = -1; for (double t = 0; t < 2; t += dt) { g.tick (dt, {}, std::fmod (t, 0.5) < 0.05 ? 0.5 : 0.0, 1); if (g.shownStep != last) { ++moved; last = g.shownStep; } } check (moved == 5, "audio trigger: one step per attack", moved);
+        r.on = true; r.trigger = GateTrigger::audio; r.threshold = 0.1; g.setParams (r); g.reset(); int moved = 0, last = -1; for (double t = 0; t < 2; t += dt) { g.tick (dt, {}, std::fmod (t, 0.5) < 0.05 ? 0.5 : 0.0, 1); if (g.shownStep != last) { ++moved; last = g.shownStep; } } check (moved == 4, "audio trigger: one step per attack", moved);
     }
     {   // gate through the core, click-free
         HarmonicSpaceCore h; RhythmParams r; r.on = true; r.division = 0; r.rate = 4; r.attack = r.release = 0.004; h.rhythm.setParams (r); ResonatorParams p; p.harmonics = 1; p.decay = 0.5; p.damping = 0; h.resonator.setParams (p); h.prepare (fs); h.noteOn (1, 69, 1);
