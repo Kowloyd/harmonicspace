@@ -41,6 +41,7 @@ void HarmonicResonator::reset() noexcept
     bend.fill (0); bendCur.fill (0); press.fill (0); pedal.fill (false);
     wheel = 0; phase = driftPhase = 0; tick = 0; counter = 0;
     cur = target;
+    groups.fill (1); morphRatio.fill (1); morphNow = target.morph; bloomNow = target.bloom; lastVelocity = 0; lastNote = -1;
     mod.reset(); newestEnv = follower = 0;
     updateShared (0.0);
     ampFrom = amp; levelFrom = level; amountFrom = eff.envAmount;
@@ -67,6 +68,12 @@ void HarmonicResonator::updateShared (double dt) noexcept
     s (cur.excitation, target.excitation); s (cur.width, target.width);
     s (cur.bendRange, target.bendRange); s (cur.envSustain, target.envSustain);
     s (cur.envAmount, target.envAmount);
+    cur.morphOn = target.morphOn; cur.morph = target.morph; cur.morphTime = target.morphTime;
+    s (cur.morphAmount, target.morphOn ? target.morphAmount : 0.0); s (cur.morphCurve, target.morphCurve);
+    s (cur.morphRandom, target.morphRandom); s (cur.morphVelocity, target.morphVelocity);
+    s (cur.bloom, target.bloom); cur.bloomTime = target.bloomTime; cur.bloomCurve = target.bloomCurve;
+    cur.bloomLow = target.bloomLow; cur.bloomHigh = target.bloomHigh; cur.bloomDensity = target.bloomDensity;
+    cur.glideTime = target.glideTime; cur.glideAmount = target.glideAmount; cur.glideCurve = target.glideCurve; cur.glideLegato = target.glideLegato;
     cur.envAttack = target.envAttack; cur.envDecay = target.envDecay; cur.envRelease = target.envRelease;
     cur.attack = target.attack; cur.velocityAmt = target.velocityAmt;
     cur.maxTails = target.maxTails; cur.freeze = target.freeze;
@@ -93,6 +100,9 @@ void HarmonicResonator::updateShared (double dt) noexcept
     pitchRatio = std::exp2 (std::clamp (mod.get (ModDest::pitch), -2.0, 2.0));
     level = std::clamp (1.0 + mod.get (ModDest::level), 0.0, 2.0);
 
+    bloomNow = std::clamp (eff.bloom + mod.get (ModDest::bloom), 0.0, 1.0);
+    updateMorph (dt);
+
     phase += dt * eff.motionRate;   phase -= std::floor (phase);
     driftPhase += dt * 0.13;        // slow; wraps after 1000 cycles of the slowest term
     if (driftPhase > 1000.0) driftPhase -= 1000.0;
@@ -109,7 +119,7 @@ void HarmonicResonator::updateShared (double dt) noexcept
         const double cents = eff.detune * rndPitch[k]
                            + 25.0 * eff.randomDev * drift * (i > 0 ? 1.0 : 0.2)
                            + 6.0 * motion * std::sin (2.0 * pi * phase + rndPhase[k]);
-        ratio[k] = std::max (0.05, r) * std::exp2 (cents / 1200.0);
+        ratio[k] = std::max (0.05, r * morphRatio[k]) * std::exp2 (cents / 1200.0);
 
         const double side = i == 0 ? 0.0 : (i % 2 ? 1.0 : -1.0) * (0.45 + 0.55 * rndOrder[k]);
         const double angle = 0.25 * pi * (1.0 + std::clamp (eff.width * side, -1.0, 1.0));
@@ -118,6 +128,58 @@ void HarmonicResonator::updateShared (double dt) noexcept
     }
     computeLevels (cur, 0.0, base, true);       // knob positions set the overall loudness ...
     computeLevels (eff, motion, amp, false);    // ... so modulation is heard as a real change
+    for (int i = 0; i < kMaxPartials; ++i) amp[(size_t) i] *= groups[(size_t) (i % 4)];
+}
+
+// Position 0..2 between three distributions of the partials. Mixing the logarithms of the
+// frequencies makes every point in between a sensible spectrum.
+void HarmonicResonator::updateMorph (double dt) noexcept
+{
+    double want = eff.morph + 2.0 * mod.get (ModDest::morph) + eff.morphVelocity * lastVelocity;
+    if (eff.morphRandom > 0)
+        want += eff.morphRandom * (std::sin (2 * pi * 0.37 * driftPhase + 1.0) + 0.6 * std::sin (2 * pi * 1.13 * driftPhase + 4.0));
+    want = std::clamp (want, 0.0, 2.0);
+    const double step = dt > 0 ? 2.0 * dt / std::max (0.005, eff.morphTime) : 2.0;
+    morphNow += std::clamp (want - morphNow, -step, step);
+    if (eff.morphAmount < 1e-6) { morphRatio.fill (1); return; }
+
+    const double part = morphNow < 1.0 ? morphNow : morphNow - 1.0;
+    const double x = std::pow (part, std::exp2 (-2.0 * eff.morphCurve));
+    for (int i = 0; i < kMaxPartials; ++i)
+    {
+        const auto k = (size_t) i;
+        const double octaves = std::log2 (i + 1.0);
+        // B: the series opens up, as if every octave were 2.27 wide. C: stretched further and thrown about.
+        const double b = 0.18 * octaves, c = 0.34 * octaves + (i > 0 ? 0.16 * rndPitch[k] : 0.0);
+        const double shift = morphNow < 1.0 ? x * b : b + x * (c - b);
+        morphRatio[k] = std::exp2 (eff.morphAmount * shift);
+    }
+}
+
+double HarmonicResonator::voicePitch (const Voice& v) const noexcept
+{
+    double glide = 0;
+    if (v.glidePos < 1.0) glide = v.glideStart * (1.0 - std::pow (v.glidePos, std::exp2 (-2.0 * eff.glideCurve)));
+    return v.f0 * bendRatio (v.channel) * std::exp2 (glide / 12.0);
+}
+
+// Once per tick and voice: glide and bloom.
+void HarmonicResonator::updateMovement (Voice& v, double dt) noexcept
+{
+    if (v.glidePos < 1.0) v.glidePos = std::min (1.0, v.glidePos + dt / std::max (0.001, eff.glideTime));
+
+    v.bloomFrom = v.bloomTo;
+    if (bloomNow < 1e-5) { v.bloomTo.fill (1); return; }
+    // The clock starts with the first sound that reaches the note, not with the key.
+    if (v.bloomAge > 0 || follower > 0.003) v.bloomAge += dt;
+    const double p = std::pow (std::clamp (v.bloomAge / std::max (0.02, eff.bloomTime), 0.0, 1.0), std::exp2 (-2.0 * eff.bloomCurve));
+    const double lo = std::min (eff.bloomLow, eff.bloomHigh), hi = std::max (eff.bloomLow, eff.bloomHigh);
+    for (int i = 0; i < kMaxPartials; ++i)
+    {
+        const auto k = (size_t) i;
+        const bool chosen = i + 1 >= lo - 0.5 && i + 1 <= hi + 0.5 && rndOrder[k] <= eff.bloomDensity;
+        v.bloomTo[k] = chosen ? 1.0 + bloomNow * (2.0 * p - 1.0) : 1.0;     // from silence to twice the level
+    }
 }
 
 // Level of every partial. Applied at the resonator outputs, so a change is heard at once
@@ -149,6 +211,8 @@ void HarmonicResonator::updateSources() noexcept
     for (auto& x : voices)
         if (x.state != State::free && x.state != State::dying && (! v || x.age > v->age)) v = &x;
     newestEnv = v ? v->env : 0.0;
+    if (v) lastVelocity = v->vel;
+    mod.setGate (numHeld() > 0);
     mod.setSource (ModSource::envelope, newestEnv);
     if (v)
     {
@@ -180,7 +244,7 @@ void HarmonicResonator::updateVoice (Voice& v) noexcept
     const bool shut = eff.envAmount > 0.9999 && v.env < 1e-5;    // closed by the ADSR for good
     if (ringingOut && v.gate < 1e-4 && (sum < silence || shut)) { v.state = State::free; v.active = 0; return; }
 
-    const double f0 = v.f0 * bendRatio (v.channel);
+    const double f0 = voicePitch (v);
     const bool frozen = eff.freeze && v.state != State::dying;
     const double t60 = v.state == State::dying ? 0.03
                      : v.state == State::released ? std::min (eff.release, eff.decay * 4.0) : eff.decay;
@@ -247,7 +311,8 @@ void HarmonicResonator::renderVoice (Voice& v, const double* inL, const double* 
             const auto j = (size_t) (b + k);
             cr[k] = v.cr[j]; ci[k] = v.ci[j]; gl[k] = v.gl[j]; gr[k] = v.gr[j];
             aL[k] = v.reL[j]; bL[k] = v.imL[j]; aR[k] = v.reR[j]; bR[k] = v.imR[j];
-            dw[k] = (amp[j] - ampFrom[j]) / kControlTick; w[k] = ampFrom[j] + dw[k] * tick;
+            const double from = ampFrom[j] * v.bloomFrom[j], to = amp[j] * v.bloomTo[j];
+            dw[k] = (to - from) / kControlTick; w[k] = from + dw[k] * tick;
         }
         for (int i = 0; i < n; ++i)
         {
@@ -312,7 +377,8 @@ void HarmonicResonator::process (const double* inL, const double* inR,
             ampFrom = amp; levelFrom = level; amountFrom = eff.envAmount;
             updateShared (kControlTick / fs);
             enforceLimits();
-            for (auto& v : voices) if (v.state != State::free) updateVoice (v);
+            for (auto& v : voices)
+                if (v.state != State::free) { updateMovement (v, kControlTick / fs); updateVoice (v); }
         }
         const int m = std::min (n - pos, kControlTick - tick);
         for (auto& v : voices)
@@ -377,10 +443,17 @@ void HarmonicResonator::noteOn (int ch, int note, float velocity) noexcept
         if ((v.state == State::held || v.state == State::sustained) && v.channel == ch && v.note == note)
             release (v);
 
+    const bool legato = numHeld() > 0;
     Voice& v = allocate();
     v = Voice {};
+    v.bloomFrom.fill (1.0 - (bloomNow > 1e-5 ? bloomNow : 0.0)); v.bloomTo = v.bloomFrom;
     v.channel = ch; v.note = note; v.vel = velocity; v.age = ++counter;
     v.f0 = 440.0 * std::exp2 ((note - 69) / 12.0);
+    if (target.glideTime > 0.001 && lastNote >= 0 && lastNote != note && (legato || ! target.glideLegato))
+    {
+        v.glideStart = (lastNote - note) * target.glideAmount; v.glidePos = 0;
+    }
+    lastNote = note;
     v.state = State::held; v.gateTarget = 1;
     mod.noteOn();
     updateVoice (v);
@@ -462,11 +535,11 @@ void HarmonicResonator::getSpectrum (std::array<float, kSpectrumBins>& m) const 
     for (auto& v : voices)
     {
         if (v.state == State::free) continue;
-        const double f0 = v.f0 * bendRatio (v.channel), env = 1.0 - eff.envAmount + eff.envAmount * v.env;
+        const double f0 = voicePitch (v), env = 1.0 - eff.envAmount + eff.envAmount * v.env;
         for (int i = 0; i < v.active; ++i)
         {
             const auto k = (size_t) i;
-            const double g = amp[k] * env * level;
+            const double g = amp[k] * v.bloomTo[k] * env * level;
             const double e = g * g * (v.reL[k] * v.reL[k] + v.imL[k] * v.imL[k]
                                     + v.reR[k] * v.reR[k] + v.imR[k] * v.imR[k]);
             if (e < silence) continue;

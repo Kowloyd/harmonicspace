@@ -3,7 +3,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
-project(HARMONIC_SPACE VERSION 0.4.0 LANGUAGES C CXX)
+project(HARMONIC_SPACE VERSION 1.0.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()
@@ -60,7 +60,10 @@ juce_add_plugin(HarmonicSpace
 target_sources(HarmonicSpace PRIVATE
     Source/Plugin/Parameters.cpp
     Source/Plugin/PluginProcessor.cpp
-    Source/GUI/PluginEditor.cpp)
+    Source/Presets/PresetManager.cpp
+    Source/GUI/PluginEditor.cpp
+    Source/GUI/PresetBrowser.cpp
+    Source/GUI/StepGrid.cpp)
 target_compile_definitions(HarmonicSpace PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(HarmonicSpace
@@ -79,6 +82,9 @@ if(HS_BUILD_TESTS)
     add_executable(hs_cloud_tests Tests/DSPTests/CloudTests.cpp)
     target_link_libraries(hs_cloud_tests PRIVATE hs_dsp)
     add_test(NAME cloud COMMAND hs_cloud_tests)
+    add_executable(hs_performance_tests Tests/DSPTests/PerformanceTests.cpp)
+    target_link_libraries(hs_performance_tests PRIVATE hs_dsp)
+    add_test(NAME performance_modules COMMAND hs_performance_tests)
 
     # Loads the finished VST3 the way a DAW does.
     juce_add_console_app(hs_host_test)
@@ -91,7 +97,8 @@ if(HS_BUILD_TESTS)
 
     juce_add_console_app(hs_editor_test)
     target_sources(hs_editor_test PRIVATE Tests/PluginTests/EditorTest.cpp
-        Source/Plugin/Parameters.cpp Source/Plugin/PluginProcessor.cpp Source/GUI/PluginEditor.cpp)
+        Source/Plugin/Parameters.cpp Source/Plugin/PluginProcessor.cpp Source/Presets/PresetManager.cpp
+        Source/GUI/PluginEditor.cpp Source/GUI/PresetBrowser.cpp Source/GUI/StepGrid.cpp)
     target_compile_definitions(hs_editor_test PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(hs_editor_test PRIVATE hs_dsp juce::juce_audio_utils)
     add_test(NAME editor COMMAND hs_editor_test)

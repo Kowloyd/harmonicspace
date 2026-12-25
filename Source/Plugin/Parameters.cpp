@@ -4,6 +4,24 @@ namespace hs
 {
 using namespace juce;
 
+static StringArray choicesFor (const String& id)
+{
+    StringArray a;
+    if (id == "voicing")            a = StringArray { "As played", "Open", "Wide" };
+    else if (id == "scaleRoot")     a = StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    else if (id == "scaleType")     for (auto& s : kScales) a.add (s.name);
+    else if (id == "arpMode")       a = StringArray { "Up", "Down", "Up/Down", "Random", "As played", "Chord", "Octave", "Custom (Mod A)" };
+    else if (id == "gateMode")      a = StringArray { "Volume", "Harmonic", "Resonance", "Hybrid" };
+    else if (id == "gateTrigger")   a = StringArray { "Clock", "Audio", "MIDI note" };
+    else if (id == "gateDirection") a = StringArray { "Forward", "Reverse", "Ping-Pong", "Random" };
+    else if (id.startsWith ("ratio")) for (auto& r : kGateRatios) a.add (r.name);
+    else if (id == "satMode")       a = StringArray { "Saturation off", "Tape", "Tube", "Soft Clip", "Exciter" };
+    else if (id == "choMode")       a = StringArray { "Chorus off", "Chorus", "Ensemble", "Dimension", "Micro Detune" };
+    else if (id == "dlyMode")       a = StringArray { "Delay off", "Stereo", "Ping Pong", "Multitap" };
+    else                            for (auto& d : kDivisions) a.add (d.name);      // arpSync, gateSync, dlySync
+    return a;
+}
+
 AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     AudioProcessorValueTreeState::ParameterLayout l;
@@ -64,7 +82,8 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     auto choice = [&l] (const String& id, const String& name, const StringArray& items, int def)
     { l.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, items, def)); };
-    StringArray shapes, divisions, sources, dests;
+    StringArray shapes, divisions, sources, dests, curves;
+    for (auto* n : kCurveNames) curves.add (n);
     for (auto* n : kShapeNames) shapes.add (n);
     for (auto& d : kDivisions) divisions.add (d.name);
     for (auto* n : kSourceNames) sources.add (n);
@@ -83,6 +102,7 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
         choice (id + "Src", name + "Source", sources, 0);
         choice (id + "Dst", name + "Destination", dests, 0);
         percent ((id + "Amt").toRawUTF8(), (name + "Amount").toRawUTF8(), -1, 1, 0);
+        choice (id + "Crv", name + "Curve", curves, 0);
     }
 
     StringArray spaces, routes;
@@ -143,6 +163,23 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
     percent ("cloudRes", "Resonator to Cloud", 0, 1, 0.5f);
     percent ("cloudRev", "Reverb to Cloud", 0, 1, 0.5f);
     add ("cloudLevel", "Cloud Level", -60, 12, 0, "dB", 1, -9);
+
+    for (auto& t : kTable)
+    {
+        if (t.kind == 'b')      toggle (t.id, t.name, t.def > 0.5f);
+        else if (t.kind == 'p') percent (t.id, t.name, t.lo, t.hi, t.def);
+        else if (t.kind == 'c') choice (t.id, t.name, choicesFor (t.id), roundToInt (t.def));
+        else                    add (t.id, t.name, t.lo, t.hi, t.def, t.unit, t.decimals, t.centre, t.kind == 'i' ? 1.0f : 0.0f);
+    }
+    for (int s = 1; s <= kSteps; ++s)
+        for (int lane = 0; lane < kLanes; ++lane)
+        {
+            const String id = "st" + String (s) + kLaneIds[lane], name = "Step " + String (s) + " " + kLaneNames[lane];
+            if (lane == 0 || lane == 5) toggle (id.toRawUTF8(), name.toRawUTF8(), lane == 0);
+            else if (lane == 4)         add (id.toRawUTF8(), name.toRawUTF8(), 1, 4, 1, "", 0, 0, 1);
+            else if (lane >= 6)         percent (id.toRawUTF8(), name.toRawUTF8(), -1, 1, 0);
+            else                        percent (id.toRawUTF8(), name.toRawUTF8(), lane == 2 ? 0.05f : 0.0f, 1, lane == 2 ? 0.5f : 1.0f);
+        }
     return l;
 }
 
@@ -178,8 +215,12 @@ ParamRefs::ParamRefs (AudioProcessorValueTreeState& s)
     for (int i = 0; i < kNumModSlots; ++i)
     {
         const String id = "mod" + String (i + 1);
-        slot[(size_t) i] = { g (id + "Src"), g (id + "Dst"), g (id + "Amt") };
+        slot[(size_t) i] = { g (id + "Src"), g (id + "Dst"), g (id + "Amt"), g (id + "Crv") };
     }
+    for (size_t i = 0; i < table.size(); ++i) table[i] = g (kTable[i].id);
+    for (int i = 0; i < kSteps; ++i)
+        for (int lane = 0; lane < kLanes; ++lane)
+            steps[(size_t) i][(size_t) lane] = g ("st" + String (i + 1) + kLaneIds[lane]);
 }
 
 ResonatorParams ParamRefs::resonator() const noexcept
@@ -192,6 +233,11 @@ ResonatorParams ParamRefs::resonator() const noexcept
     r.damping = v (damping); r.resonance = v (resonance); r.excitation = v (excitation); r.attack = v (attack);
     r.width = v (width); r.velocityAmt = v (velocity); r.bendRange = v (bendRange);
     r.envAttack = v (envA); r.envDecay = v (envD); r.envSustain = v (envS); r.envRelease = v (envR); r.envAmount = v (envAmount);
+    r.morphOn = on (P::morphOn); r.morph = get (P::morph); r.morphAmount = get (P::morphAmount); r.morphTime = get (P::morphTime);
+    r.morphCurve = get (P::morphCurve); r.morphRandom = get (P::morphRandom); r.morphVelocity = get (P::morphVelocity);
+    r.bloom = get (P::bloom); r.bloomTime = get (P::bloomTime); r.bloomCurve = get (P::bloomCurve);
+    r.bloomLow = get (P::bloomLow); r.bloomHigh = get (P::bloomHigh); r.bloomDensity = get (P::bloomDensity);
+    r.glideTime = get (P::glideTime); r.glideAmount = get (P::glideAmount); r.glideCurve = get (P::glideCurve); r.glideLegato = on (P::glideLegato);
     r.maxTails = roundToInt (v (maxTails)); r.freeze = v (freeze) > 0.5;
     return r;
 }
@@ -203,7 +249,9 @@ ModParams ParamRefs::modulation() const noexcept
         m.lfo[i] = { (double) lfo[i].rate->load(), roundToInt (lfo[i].sync->load()),
                      (LfoShape) roundToInt (lfo[i].shape->load()), lfo[i].retrig->load() > 0.5f };
     for (size_t i = 0; i < slot.size(); ++i)
-        m.slot[i] = { (ModSource) roundToInt (slot[i].source->load()), (ModDest) roundToInt (slot[i].dest->load()), (double) slot[i].amount->load() };
+        m.slot[i] = { (ModSource) roundToInt (slot[i].source->load()), (ModDest) roundToInt (slot[i].dest->load()), (double) slot[i].amount->load(), (ModCurve) roundToInt (slot[i].curve->load()) };
+    m.envelope[0] = { (double) get (P::env2A), (double) get (P::env2D), (double) get (P::env2S), (double) get (P::env2R) };
+    m.envelope[1] = { (double) get (P::env3A), (double) get (P::env3D), (double) get (P::env3S), (double) get (P::env3R) };
     return m;
 }
 
@@ -217,6 +265,54 @@ ReverbParams ParamRefs::reverb() const noexcept
     r.modes = v (netModes); r.netDecay = v (netDecay); r.netDamping = v (netDamping); r.overlap = v (netOverlap);
     r.link = v (netLink); r.feedback = v (revFeedback); r.bendRange = v (bendRange); r.freeze = v (freeze) > 0.5;
     return r;
+}
+
+NotePathParams ParamRefs::notePath() const noexcept
+{
+    NotePathParams n;
+    n.chordMode = on (P::chordMode); n.memory = on (P::chordMemory); n.scaleOn = on (P::scaleOn); n.snapPlayed = on (P::scaleSnap);
+    n.voicing = (Voicing) whole (P::voicing); n.rootLevel = get (P::rootLevel);
+    n.scaleRoot = whole (P::scaleRoot); n.scale = whole (P::scaleType);
+    n.interval = { on (P::ivOctave), on (P::ivFifth), on (P::ivFourth), on (P::ivMajor3), on (P::ivMinor3), on (P::ivMajor2), on (P::ivMinor2), on (P::ivUserOn) };
+    n.userInterval = whole (P::ivUser); n.amount = get (P::ivAmount); n.balance = get (P::ivBalance); n.spread = get (P::ivSpread); n.maxAdded = whole (P::ivVoices);
+    n.arpOn = on (P::arpOn); n.arpHold = on (P::arpHold); n.arpRetrigger = on (P::arpRetrig); n.arpMode = (ArpMode) whole (P::arpMode);
+    n.arpDivision = whole (P::arpSync); n.arpRate = get (P::arpRate); n.arpGate = get (P::arpGate); n.arpSwing = get (P::arpSwing);
+    n.arpOctaves = whole (P::arpOctaves); n.arpFixedVelocity = get (P::arpVelocity);
+    return n;
+}
+
+RhythmParams ParamRefs::rhythm() const noexcept
+{
+    RhythmParams r;
+    r.on = on (P::gateOn); r.hold = on (P::gateHold); r.mode = (GateMode) whole (P::gateMode); r.trigger = (GateTrigger) whole (P::gateTrigger);
+    r.direction = (GateDirection) whole (P::gateDirection); r.division = whole (P::gateSync); r.rate = get (P::gateRate);
+    r.steps = whole (P::gateSteps); r.swing = get (P::gateSwing); r.attack = get (P::gateAttack) * 0.001; r.release = get (P::gateRelease) * 0.001;
+    r.probability = get (P::gateProb); r.threshold = Decibels::decibelsToGain ((double) get (P::gateThreshold));
+    r.euclidHits = whole (P::euclidHits); r.euclidRotate = whole (P::euclidRotate);
+    r.depth = { (double) get (P::gateRes), (double) get (P::gateRev), (double) get (P::gateCloud), (double) get (P::gateAll) };
+    auto speed = [this] (P p) { return kGateRatios[(size_t) whole (p)].value; };
+    r.ratio = { speed (P::ratioRes), speed (P::ratioRev), speed (P::ratioCloud), 1.0 };
+    for (size_t s = 0; s < steps.size(); ++s)
+    {
+        auto v = [this, s] (int lane) { return (double) steps[s][(size_t) lane]->load (std::memory_order_relaxed); };
+        auto& t = r.step[s];
+        t.on = v (0) > 0.5; t.level = v (1); t.length = v (2); t.probability = v (3);
+        t.ratchet = roundToInt (v (4)); t.accent = v (5) > 0.5; t.modA = v (6); t.modB = v (7);
+    }
+    return r;
+}
+
+FxParams ParamRefs::fx() const noexcept
+{
+    FxParams f;
+    f.hp = get (P::fxHp); f.lp = get (P::fxLp); f.lpResonance = get (P::fxLpRes);
+    f.eqFreq = get (P::fxEqFreq); f.eqGain = get (P::fxEqGain); f.eqQ = get (P::fxEqQ); f.tilt = get (P::fxTilt);
+    f.sat = (SatMode) whole (P::satMode); f.drive = get (P::satDrive); f.satMix = get (P::satMix);
+    f.chorus = (ChorusMode) whole (P::choMode); f.choRate = get (P::choRate); f.choDepth = get (P::choDepth); f.choMix = get (P::choMix);
+    f.delay = (DelayMode) whole (P::dlyMode); f.dlyDivision = whole (P::dlySync); f.dlyTime = get (P::dlyTime) * 0.001;
+    f.dlyFeedback = get (P::dlyFeedback); f.dlyTone = get (P::dlyTone); f.dlyMix = get (P::dlyMix);
+    f.duck = get (P::fxDuck); f.duckRelease = get (P::fxDuckRelease) * 0.001; f.width = get (P::fxWidth); f.kill = on (P::kill);
+    return f;
 }
 
 CloudParams ParamRefs::cloud() const noexcept
@@ -250,53 +346,66 @@ RoutingParams ParamRefs::routing() const noexcept
 const std::vector<Preset>& factoryPresets()
 {
     static const std::vector<Preset> p {
-        { "Init", {} },
-        { "Piano Halo", { { "harmonics", 24 }, { "tilt", -6 }, { "inharm", 0.25f }, { "decay", 9 }, { "release", 6 },
+        { "Init", "Init", {} },
+        { "Piano Halo", "Piano", { { "harmonics", 24 }, { "tilt", -6 }, { "inharm", 0.25f }, { "decay", 9 }, { "release", 6 },
                           { "damping", 0.45f }, { "resonance", 0.4f }, { "motion", 0.15f }, { "motionRate", 0.12f }, { "width", 0.8f }, { "mix", 0.45f } } },
-        { "Hollow Reed", { { "harmonics", 21 }, { "even", 0.05f }, { "tilt", -3 }, { "decay", 1.2f }, { "release", 1 },
+        { "Hollow Reed", "Experimental", { { "harmonics", 21 }, { "even", 0.05f }, { "tilt", -3 }, { "decay", 1.2f }, { "release", 1 },
                            { "damping", 0.2f }, { "resonance", 0.35f }, { "motion", 0.25f }, { "motionRate", 3.5f }, { "width", 0.4f }, { "mix", 0.8f } } },
-        { "Struck Metal", { { "harmonics", 40 }, { "density", 0.55f }, { "tilt", -2 }, { "spread", 0.7f }, { "shift", 0.37f }, { "inharm", 0.8f },
+        { "Struck Metal", "Percussion", { { "harmonics", 40 }, { "density", 0.55f }, { "tilt", -2 }, { "spread", 0.7f }, { "shift", 0.37f }, { "inharm", 0.8f },
                             { "decay", 7 }, { "release", 7 }, { "damping", 0.35f }, { "resonance", 0.65f }, { "width", 1 }, { "mix", 0.7f } } },
-        { "Slow Tide", { { "harmonics", 48 }, { "tilt", -4 }, { "detune", 9 }, { "random", 0.45f }, { "motion", 0.85f }, { "motionRate", 0.07f },
+        { "Slow Tide", "Ambient", { { "harmonics", 48 }, { "tilt", -4 }, { "detune", 9 }, { "random", 0.45f }, { "motion", 0.85f }, { "motionRate", 0.07f },
                          { "decay", 18 }, { "release", 14 }, { "damping", 0.3f }, { "resonance", 0.55f }, { "attack", 1.2f }, { "width", 1 }, { "mix", 0.85f } } },
-        { "Barely There", { { "harmonics", 10 }, { "tilt", -7.5f }, { "decay", 2.5f }, { "release", 2 }, { "damping", 0.6f },
+        { "Barely There", "Subtle", { { "harmonics", 10 }, { "tilt", -7.5f }, { "decay", 2.5f }, { "release", 2 }, { "damping", 0.6f },
                             { "resonance", 0.25f }, { "width", 0.5f }, { "mix", 0.2f } } },
         // Modulated. lfoNSync / lfoNShape / modNSrc / modNDst are positions in the lists of ModMatrix.h.
-        { "Breathing Pulse", { { "harmonics", 28 }, { "tilt", -4 }, { "decay", 10 }, { "release", 6 }, { "resonance", 0.5f }, { "width", 0.9f }, { "wet", -7 }, { "mix", 0.75f },
+        { "Breathing Pulse", "Rhythm", { { "harmonics", 28 }, { "tilt", -4 }, { "decay", 10 }, { "release", 6 }, { "resonance", 0.5f }, { "width", 0.9f }, { "wet", -7 }, { "mix", 0.75f },
                                { "lfo1Sync", 8 }, { "lfo1Shape", 0 }, { "mod1Src", 1 }, { "mod1Dst", 0 }, { "mod1Amt", 0.85f },
                                { "lfo2Sync", 2 }, { "lfo2Shape", 1 }, { "mod2Src", 2 }, { "mod2Dst", 2 }, { "mod2Amt", 0.25f } } },
-        { "Glass Pluck", { { "harmonics", 20 }, { "tilt", -3 }, { "inharm", 0.5f }, { "decay", 8 }, { "release", 8 }, { "damping", 0.2f }, { "resonance", 0.6f }, { "wet", 11 }, { "mix", 0.8f },
+        { "Glass Pluck", "Percussion", { { "harmonics", 20 }, { "tilt", -3 }, { "inharm", 0.5f }, { "decay", 8 }, { "release", 8 }, { "damping", 0.2f }, { "resonance", 0.6f }, { "wet", 11 }, { "mix", 0.8f },
                            { "envA", 0.002f }, { "envD", 0.9f }, { "envS", 0.08f }, { "envR", 1.4f }, { "envAmount", 1 },
                            { "mod1Src", 5 }, { "mod1Dst", 2 }, { "mod1Amt", 0.35f } } },
-        { "Restless Steps", { { "harmonics", 36 }, { "tilt", -3 }, { "decay", 6 }, { "release", 4 }, { "resonance", 0.55f }, { "width", 1 }, { "wet", -8 }, { "mix", 0.8f },
+        { "Restless Steps", "Rhythm", { { "harmonics", 36 }, { "tilt", -3 }, { "decay", 6 }, { "release", 4 }, { "resonance", 0.55f }, { "width", 1 }, { "wet", -8 }, { "mix", 0.8f },
                               { "lfo1Sync", 11 }, { "lfo1Shape", 5 }, { "mod1Src", 1 }, { "mod1Dst", 2 }, { "mod1Amt", 0.6f },
                               { "lfo2Sync", 13 }, { "lfo2Shape", 4 }, { "mod2Src", 2 }, { "mod2Dst", 0 }, { "mod2Amt", 0.6f },
                               { "lfo3Rate", 0.15f }, { "lfo3Shape", 6 }, { "mod3Src", 3 }, { "mod3Dst", 6 }, { "mod3Amt", -0.6f } } },
         // Both engines
-        { "Cathedral Strings", { { "wet", -12 }, { "harmonics", 30 }, { "tilt", -5 }, { "decay", 6 }, { "release", 5 }, { "motion", 0.3f }, { "width", 0.8f }, { "mix", 0.65f },
+        { "Cathedral Strings", "Strings", { { "wet", -12 }, { "harmonics", 30 }, { "tilt", -5 }, { "decay", 6 }, { "release", 5 }, { "motion", 0.3f }, { "width", 0.8f }, { "mix", 0.65f },
                                  { "revOn", 1 }, { "revMode", 3 }, { "route", 0 }, { "revDecay", 7 }, { "revPre", 45 }, { "sympathy", 0.25f }, { "resLevel", -6 } } },
-        { "Tuned Room", { { "wet", -15 }, { "engineOn", 0 }, { "mix", 0.6f }, { "revOn", 1 }, { "revMode", 0 }, { "route", 1 }, { "revDecay", 0.8f }, { "revSize", 0.7f }, { "revPre", 4 },
+        { "Tuned Room", "Subtle", { { "wet", -15 }, { "engineOn", 0 }, { "mix", 0.6f }, { "revOn", 1 }, { "revMode", 0 }, { "route", 1 }, { "revDecay", 0.8f }, { "revSize", 0.7f }, { "revPre", 4 },
                           { "sympathy", 0.8f }, { "netModes", 16 }, { "netDecay", 2.5f }, { "netLink", 0.35f }, { "revEarly", 0.8f } } },
-        { "Open Strings", { { "wet", -11 }, { "engineOn", 0 }, { "mix", 0.65f }, { "revOn", 1 }, { "revMode", 1 }, { "route", 1 }, { "revDecay", 2.2f }, { "sympathy", 0.9f }, { "netModes", 20 },
+        { "Open Strings", "Strings", { { "wet", -11 }, { "engineOn", 0 }, { "mix", 0.65f }, { "revOn", 1 }, { "revMode", 1 }, { "route", 1 }, { "revDecay", 2.2f }, { "sympathy", 0.9f }, { "netModes", 20 },
                             { "netDecay", 9 }, { "netDamping", 0.35f }, { "netOverlap", 0.45f }, { "netLink", 0.6f }, { "revFeedback", 0.3f } } },
-        { "Endless Bloom", { { "wet", -3 }, { "harmonics", 40 }, { "tilt", -5 }, { "random", 0.3f }, { "motion", 0.5f }, { "decay", 8 }, { "release", 6 }, { "attack", 0.6f }, { "width", 1 }, { "mix", 0.8f },
+        { "Endless Bloom", "Ambient", { { "wet", -3 }, { "harmonics", 40 }, { "tilt", -5 }, { "random", 0.3f }, { "motion", 0.5f }, { "decay", 8 }, { "release", 6 }, { "attack", 0.6f }, { "width", 1 }, { "mix", 0.8f },
                              { "revOn", 1 }, { "revMode", 4 }, { "route", 2 }, { "sendIn", 0.15f }, { "sendRes", 0.8f }, { "revSize", 0.8f }, { "revModDepth", 0.5f }, { "sympathy", 0.4f },
                              { "resLevel", -8 }, { "lfo1Rate", 0.08f }, { "mod1Src", 1 }, { "mod1Dst", 23 }, { "mod1Amt", 0.3f } } },
-        { "Feedback Garden", { { "wet", -11 }, { "harmonics", 18 }, { "density", 0.7f }, { "shift", 0.12f }, { "decay", 4 }, { "release", 4 }, { "mix", 0.75f },
+        { "Feedback Garden", "Experimental", { { "wet", -11 }, { "harmonics", 18 }, { "density", 0.7f }, { "shift", 0.12f }, { "decay", 4 }, { "release", 4 }, { "mix", 0.75f },
                                { "revOn", 1 }, { "revMode", 2 }, { "route", 2 }, { "sendIn", 0.4f }, { "sendRes", 0.7f }, { "revDecay", 5 }, { "sympathy", 0.75f }, { "netDecay", 7 },
                                { "netOverlap", 0.6f }, { "revFeedback", 0.85f }, { "resLevel", -10 }, { "lfo1Rate", 0.11f }, { "lfo1Shape", 6 }, { "mod1Src", 1 }, { "mod1Dst", 24 }, { "mod1Amt", 0.4f } } },
         // Spectral Cloud
-        { "Shimmer Veil", { { "wet", -12 }, { "harmonics", 24 }, { "tilt", -6 }, { "decay", 5 }, { "release", 5 }, { "mix", 0.65f }, { "resLevel", -10 }, { "revOn", 1 }, { "revMode", 2 }, { "revDecay", 6 }, { "sympathy", 0.2f }, { "revLevel", -5 },
+        { "Shimmer Veil", "Ambient", { { "wet", -12 }, { "harmonics", 24 }, { "tilt", -6 }, { "decay", 5 }, { "release", 5 }, { "mix", 0.65f }, { "resLevel", -10 }, { "revOn", 1 }, { "revMode", 2 }, { "revDecay", 6 }, { "sympathy", 0.2f }, { "revLevel", -5 },
                             { "cloudOn", 1 }, { "cloudBlur", 0.45f }, { "cloudHold", 2.5f }, { "cloudTexture", 6 }, { "cloudTexAmount", 0.7f }, { "cloudDrift", 0.3f } } },
-        { "Ghost Choir", { { "wet", 7 }, { "engineOn", 0 }, { "mix", 0.7f }, { "cloudOn", 1 }, { "cloudFocus", 0.85f }, { "cloudBlur", 0.5f }, { "cloudHold", 3 }, { "cloudSmear", 0.25f },
+        { "Ghost Choir", "Vocal", { { "wet", 7 }, { "engineOn", 0 }, { "mix", 0.7f }, { "cloudOn", 1 }, { "cloudFocus", 0.85f }, { "cloudBlur", 0.5f }, { "cloudHold", 3 }, { "cloudSmear", 0.25f },
                            { "cloudTexture", 4 }, { "cloudTexAmount", 0.9f }, { "cloudDrift", 0.4f } } },
-        { "Broken Glass", { { "engineOn", 0 }, { "mix", 0.65f }, { "cloudOn", 1 }, { "cloudBlur", 0.1f }, { "cloudHold", 1.2f }, { "cloudTexture", 2 }, { "cloudTexAmount", 0.8f }, { "cloudDisperse", 0.5f },
+        { "Broken Glass", "Experimental", { { "engineOn", 0 }, { "mix", 0.65f }, { "cloudOn", 1 }, { "cloudBlur", 0.1f }, { "cloudHold", 1.2f }, { "cloudTexture", 2 }, { "cloudTexAmount", 0.8f }, { "cloudDisperse", 0.5f },
                             { "grainMix", 0.85f }, { "grainSize", 60 }, { "grainDensity", 26 }, { "grainPosition", 0.35f }, { "grainPitch", 12 }, { "grainRandom", 0.7f }, { "grainSpread", 1 }, { "grainFeedback", 0.45f } } },
-        { "Grain Weather", { { "mix", 0.75f }, { "harmonics", 28 }, { "decay", 5 }, { "release", 4 }, { "resLevel", -9 }, { "route", 2 }, { "cloudOn", 1 }, { "cloudIn", 0.5f }, { "cloudRes", 0.8f }, { "cloudSmear", 0.2f }, { "cloudRotate", 0.6f }, { "cloudRotRate", 0.13f },
+        { "Grain Weather", "Ambient", { { "mix", 0.75f }, { "harmonics", 28 }, { "decay", 5 }, { "release", 4 }, { "resLevel", -9 }, { "route", 2 }, { "cloudOn", 1 }, { "cloudIn", 0.5f }, { "cloudRes", 0.8f }, { "cloudSmear", 0.2f }, { "cloudRotate", 0.6f }, { "cloudRotRate", 0.13f },
                              { "grainMix", 0.7f }, { "grainSize", 220 }, { "grainDensity", 18 }, { "grainPosition", 0.8f }, { "grainPitch", -12 }, { "grainRandom", 0.8f }, { "grainFeedback", 0.35f },
                              { "lfo1Rate", 0.09f }, { "lfo1Shape", 6 }, { "mod1Src", 1 }, { "mod1Dst", 38 }, { "mod1Amt", 0.3f } } },
-        { "Three Engines", { { "wet", -10 }, { "harmonics", 32 }, { "tilt", -5 }, { "motion", 0.4f }, { "decay", 7 }, { "release", 6 }, { "mix", 0.75f }, { "resLevel", -9 }, { "revOn", 1 }, { "revMode", 3 }, { "revDecay", 8 }, { "sympathy", 0.5f }, { "netLink", 0.3f }, { "revLevel", -5 },
-                             { "cloudOn", 1 }, { "cloudBlur", 0.6f }, { "cloudFocus", 0.4f }, { "cloudTexture", 5 }, { "cloudTexAmount", 0.35f }, { "cloudRotate", 0.5f }, { "cloudRotRate", 0.07f }, { "cloudLevel", -3 } } }
+        { "Three Engines", "Cinematic", { { "wet", -10 }, { "harmonics", 32 }, { "tilt", -5 }, { "motion", 0.4f }, { "decay", 7 }, { "release", 6 }, { "mix", 0.75f }, { "resLevel", -9 }, { "revOn", 1 }, { "revMode", 3 }, { "revDecay", 8 }, { "sympathy", 0.5f }, { "netLink", 0.3f }, { "revLevel", -5 },
+                             { "cloudOn", 1 }, { "cloudBlur", 0.6f }, { "cloudFocus", 0.4f }, { "cloudTexture", 5 }, { "cloudTexAmount", 0.35f }, { "cloudRotate", 0.5f }, { "cloudRotRate", 0.07f }, { "cloudLevel", -3 } } },
+        // Harmony, rhythm and master effects (levels set by calculation, not yet heard)
+        { "Swelling Fifths", "Cinematic", { { "wet", -4 }, { "harmonics", 40 }, { "tilt", -5 }, { "decay", 14 }, { "release", 9 }, { "mix", 0.8f }, { "width", 1 }, { "bloom", 0.9f }, { "bloomTime", 4.5f }, { "bloomLow", 4 }, { "ivFifth", 1 }, { "ivOctave", 1 }, { "ivAmount", 0.55f }, { "revOn", 1 }, { "revMode", 3 }, { "revDecay", 7 }, { "sympathy", 0.2f }, { "resLevel", -4 }, { "revLevel", -4 } } },
+        { "Morph Journey", "Experimental", { { "wet", -3 }, { "harmonics", 36 }, { "tilt", -4.5f }, { "decay", 9 }, { "release", 7 }, { "mix", 0.8f }, { "width", 0.9f }, { "morphOn", 1 }, { "morph", 0.9f }, { "morphTime", 6 }, { "morphRandom", 0.35f }, { "lfo1Rate", 0.05f }, { "lfo1Shape", 1 }, { "mod1Src", 1 }, { "mod1Dst", 40 }, { "mod1Amt", 0.45f } } },
+        { "Memory Chapel", "Ambient", { { "wet", -8 }, { "harmonics", 26 }, { "tilt", -6 }, { "decay", 12 }, { "release", 10 }, { "mix", 0.75f }, { "chordMode", 1 }, { "chordMemory", 1 }, { "voicing", 1 }, { "rootLevel", 0.6f }, { "revOn", 1 }, { "revMode", 3 }, { "revDecay", 10 }, { "sympathy", 0.4f }, { "resLevel", -6 }, { "fxDuck", 0.35f } } },
+        { "Dorian Halo", "Piano", { { "wet", -3 }, { "harmonics", 18 }, { "tilt", -6.5f }, { "decay", 7 }, { "release", 5 }, { "mix", 0.5f }, { "scaleOn", 1 }, { "scaleRoot", 2 }, { "scaleType", 4 }, { "ivMajor3", 1 }, { "ivFifth", 1 }, { "ivAmount", 0.5f }, { "choMode", 3 }, { "choMix", 0.4f } } },
+        { "Trance Window", "Rhythm", { { "wet", -4 }, { "harmonics", 40 }, { "tilt", -3 }, { "decay", 10 }, { "release", 6 }, { "mix", 0.85f }, { "width", 1 }, { "gateOn", 1 }, { "gateSync", 13 }, { "gateRelease", 45 }, { "st3On", 0 }, { "st6On", 0 }, { "st8On", 0 }, { "st11On", 0 }, { "st14On", 0 }, { "st1Accent", 1 }, { "st9Accent", 1 }, { "st16Ratchet", 2 }, { "dlyMode", 2 }, { "dlySync", 10 }, { "dlyMix", 0.25f } } },
+        { "Three Against Four", "Rhythm", { { "wet", -8 }, { "harmonics", 30 }, { "decay", 8 }, { "release", 6 }, { "mix", 0.8f }, { "resLevel", -3 }, { "revOn", 1 }, { "revMode", 2 }, { "revDecay", 5 }, { "sympathy", 0.4f }, { "revLevel", -2 }, { "gateOn", 1 }, { "gateAll", 0 }, { "gateRes", 0.9f }, { "gateRev", 0.8f }, { "ratioRev", 4 }, { "gateSync", 11 }, { "gateRelease", 120 }, { "euclidHits", 5 }, { "gateSteps", 8 } } },
+        { "Harmonic Stutter", "Rhythm", { { "wet", -3 }, { "harmonics", 48 }, { "tilt", -2.5f }, { "decay", 9 }, { "release", 6 }, { "mix", 0.8f }, { "gateOn", 1 }, { "gateMode", 1 }, { "gateRes", 0.95f }, { "gateAll", 0 }, { "gateSync", 13 }, { "euclidHits", 7 }, { "gateRelease", 70 }, { "gateSwing", 0.2f } } },
+        { "Hidden Arp", "Rhythm", { { "wet", -2 }, { "harmonics", 24 }, { "tilt", -4 }, { "decay", 5 }, { "release", 2.5f }, { "mix", 0.75f }, { "arpOn", 1 }, { "arpMode", 2 }, { "arpSync", 13 }, { "arpOctaves", 2 }, { "arpGate", 0.45f }, { "dlyMode", 1 }, { "dlySync", 7 }, { "dlyMix", 0.3f } } },
+        { "Gliding Choir", "Vocal", { { "wet", -6 }, { "harmonics", 30 }, { "tilt", -5 }, { "decay", 6 }, { "release", 4 }, { "mix", 0.7f }, { "resLevel", -12 }, { "glideTime", 0.6f }, { "glideCurve", 0.3f }, { "cloudOn", 1 }, { "cloudBlur", 0.35f }, { "cloudTexture", 4 }, { "cloudTexAmount", 0.8f }, { "choMode", 2 }, { "choMix", 0.45f } } },
+        { "Warm Tape Bed", "Subtle", { { "wet", -5 }, { "harmonics", 14 }, { "tilt", -7 }, { "decay", 5 }, { "release", 4 }, { "mix", 0.35f }, { "satMode", 1 }, { "satDrive", 9 }, { "fxLp", 6500 }, { "fxDuck", 0.3f }, { "width", 0.8f } } },
+        { "Four Macros", "Cinematic", { { "wet", -7 }, { "harmonics", 32 }, { "decay", 7 }, { "release", 6 }, { "mix", 0.75f }, { "morphOn", 1 }, { "revOn", 1 }, { "revMode", 2 }, { "revDecay", 4 }, { "sympathy", 0.3f }, { "resLevel", -4 }, { "revLevel", -3 }, { "choMode", 2 }, { "choMix", 0 },
+                                         { "mod1Src", 16 }, { "mod1Dst", 40 }, { "mod1Amt", 0.8f }, { "mod2Src", 17 }, { "mod2Dst", 22 }, { "mod2Amt", 0.5f }, { "mod3Src", 18 }, { "mod3Dst", 6 }, { "mod3Amt", -0.7f }, { "mod4Src", 19 }, { "mod4Dst", 51 }, { "mod4Amt", 0.6f } } }
     };
     return p;
 }

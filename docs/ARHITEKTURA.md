@@ -1,4 +1,4 @@
-# Arhitektura (verzija 0.4)
+# Arhitektura (verzija 1.0, u razvoju)
 
 ## Moduli
 
@@ -12,7 +12,7 @@ Zavisnosti idu samo udesno. Motori ne znaju za JUCE, GUI ni format plugina, pa s
 
 ## Tok signala
 
-`ulaz -> Input -> [Resonator, Reverb i Cloud preko Routing-a] -> Wet -> limiter -> Dry/Wet -> Output`
+`ulaz -> Input -> [Resonator, Reverb i Cloud preko Routing-a, sa ritmičkim gate-om] -> Master efekti -> Wet -> limiter -> Dry/Wet -> Output`
 
 Motore i rutiranje povezuje `Source/Core/HarmonicSpaceCore.h`.
 
@@ -53,6 +53,24 @@ ADSR je poseban za svaki glas i množi njegov izlaz: `1 - Amount + Amount × env
 
 Redosljed u listama izvora, odredišta i oblika čuva se u projektima, pa se nove stavke dodaju samo na kraj.
 
+## Put MIDI nota (`Source/Harmony/NotePath.h`)
+
+`tipke -> pedala i memorija akorda -> arpeđator -> skala, raspored i intervali -> motori`
+
+Za svaku pokrenutu notu pamti se šta je proizvela, pa otpuštanje gasi tačno te note i kad se podešavanja u međuvremenu promijene. Ako dvije tipke daju istu notu, gasi se tek sa posljednjom.
+
+## Ritam (`Source/Rhythm/RhythmGate.h`)
+
+Jedan obrazac čitaju četiri „svirača“ (rezonator, reverb, cloud, cijeli wet), svaki svojom brzinom. Stanje se računa na 64 uzorka (1,3 ms na 48 kHz) i između se ravnomjerno mijenja. Arpeđator i trigeri imaju istu preciznost.
+
+## Master efekti (`Source/Effects/MasterFx.h`)
+
+Saturacija koristi ADAA (razliku integrala krive) umjesto oversamplinga: slično potiskivanje aliasinga uz manje procesora. Isključen efekat propušta signal bez ijedne promjene.
+
+## Kontrole novih modula
+
+Nalaze se u jednoj tabeli, `Source/Plugin/ParameterTable.h`. Iz nje nastaju i parametri i brzi pristup sa audio niti.
+
 ## Audio nit
 
 Bez alokacija, zaključavanja i rada sa fajlovima. Parametri se čitaju iz atomičnih vrijednosti, a prikaz dobija podatke kroz atomične nizove. MIDI se primjenjuje na tačnom uzorku.
@@ -65,13 +83,13 @@ Bez alokacija, zaključavanja i rada sa fajlovima. Parametri se čitaju iz atomi
 | 0.2 | ADSR, 4 LFO-a, matrica modulacije, 3 nova preseta | urađeno |
 | 0.3 | Sympathetic Reverb, rutiranje za dva motora, 5 novih preseta | urađeno |
 | 0.4 | Spectral Cloud, rutiranje za tri motora, 5 novih preseta | urađeno |
-| 0.45 | Morph, akordi i skale, Bloom, intervali | |
-| 0.5 | Sekvencer, gate, arpeđator, makroi, Random | |
-| 0.6 | Master efekti, korisnički preseti, MIDI Learn, MPE | |
-| 1.0 | Završni izgled i optimizacija | |
+| 1.0 | Morph, akordi, skale, intervali, Bloom, glide, MPE, arpeđator, sekvencer i gate, makroi, Random, MIDI Learn, master efekti, korisnički preseti, 11 novih preseta | napisano, **nije kompajlirano** |
 
-## Još nije urađeno u prvom motoru
+## Odstupanja od specifikacije
 
-Pojedinačno podešavanje svakog od 64 parcijala, glide i MPE po noti.
-
-ID-jevi parametara u `Parameters.cpp` čuvaju se u projektima i ne smiju se mijenjati.
+- 30 fabričkih preseta umjesto 100, po dogovoru za ličnu upotrebu.
+- Harmonijski sekvencer i ritmički gate su jedan sekvencer. Parametre harmonika vode trake Mod A i Mod B preko matrice.
+- Oversampling 1x/2x/4x zamijenjen je sa ADAA u saturaciji. Ostatak sistema je linearan.
+- LFO nema crtani (Custom) talas, fazu ni fade. Morphing između modulacija nije napravljen.
+- Povratna sprega postoji unutar motora, ali ne i kao posebna veza između njih u matrici rutiranja.
+- Pojedinačno podešavanje svakog od 64 parcijala nije napravljeno.

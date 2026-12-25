@@ -1,14 +1,16 @@
 #include "PluginEditor.h"
 using namespace juce;
+using namespace theme;
 
 namespace
 {
-constexpr int W = 1200, H = 760;
-const Colour anthracite { 0xff1b1e21 }, panel { 0xff272b2f }, edge { 0xff3a4046 }, dark { 0xff121416 },
-             petrol { 0xff1f9aa8 }, petrolLight { 0xff5fd3dc }, text { 0xffd8dcdf }, dim { 0xff939ba2 };
-constexpr int slotTop = 324, slotStep = 38;
-Font font (float size, bool bold = false) { return Font (FontOptions (size, bold ? Font::bold : Font::plain)); }
-const Rectangle<int> display { 20, 70, 1160, 190 };
+constexpr int W = 1200, H = 800, headerHeight = 40;     // the body starts below the first 40 pixels
+constexpr int slotTop = 324, slotStep = 38, slotsPerView = 8;
+enum Page { pageSound, pageMod, pageSpace, pageCloud, pageRouting, pageHarmony, pageRhythm, pageFx, pagePresets, always = -1 };
+struct Tab { const char* name; int page, width; };
+constexpr Tab tabList[] { { "SOUND", pageSound, 116 }, { "HARMONY", pageHarmony, 126 }, { "SPACE", pageSpace, 116 }, { "CLOUD", pageCloud, 116 }, { "RHYTHM", pageRhythm, 122 },
+                          { "MOD", pageMod, 106 }, { "FX", pageFx, 100 }, { "ROUTING", pageRouting, 126 }, { "PRESETS", pagePresets, 126 } };
+const Rectangle<int> display { 20, 70, 880, 190 }, pageArea { 20, 275, 1160, 360 };
 const Rectangle<int> envArea { 20, 275, 300, 360 }, matrixArea { 820, 275, 360, 360 };
 Rectangle<int> lfoArea (int i) { return { 335 + (i % 2) * 238, 275 + (i / 2) * 183, 232, 177 }; }
 Rectangle<int> lfoWave (int i) { return lfoArea (i).withTrimmedTop (32).removeFromLeft (128).removeFromTop (74).reduced (8, 2); }
@@ -85,6 +87,8 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
 {
     setLookAndFeel (&look);
     addAndMakeVisible (canvas);
+    canvas.addAndMakeVisible (body);
+    body.addChildComponent (grid); body.addChildComponent (browser);
 
     auto knob = [this] (const char* id, const char* name)
     {
@@ -99,12 +103,15 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
         k->label.setText (name, dontSendNotification);
         k->label.setJustificationType (Justification::centred);
         k->label.setFont (font (13.0f));
-        canvas.addAndMakeVisible (k->slider); canvas.addAndMakeVisible (k->label);
+        k->id = id;
+        k->slider.setPopupMenuEnabled (false);
+        k->slider.onMenu = [this, raw = k.get()] { knobMenu (*raw); };
+        body.addAndMakeVisible (k->slider); body.addAndMakeVisible (k->label);
         knobs.push_back (std::move (k));
     };
-    auto group = [&] (const char* title, Rectangle<int> area, int columns, std::initializer_list<std::pair<const char*, const char*>> list, int onPage = 0)
+    auto group = [&] (const char* title, Rectangle<int> area, int columns, std::initializer_list<std::pair<const char*, const char*>> list, int onPage = 0, int inset = -1, int view = -1)
     {
-        groups.push_back ({ title, area, (int) knobs.size(), (int) list.size(), columns, onPage });
+        groups.push_back ({ title, area, (int) knobs.size(), (int) list.size(), columns, onPage, view, inset });
         for (auto& [id, name] : list) knob (id, name);
     };
     group ("HARMONICS", { 20, 275, 470, 360 }, 5, {
@@ -118,7 +125,32 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
     group ("OUTPUT", { 900, 275, 280, 360 }, 2, {
         { "input", "Input" }, { "wet", "Wet level" }, { "mix", "Dry / Wet" }, { "output", "Output" } });
     group ("ADSR ENVELOPE", envArea, 3, {
-        { "envA", "Attack" }, { "envD", "Decay" }, { "envS", "Sustain" }, { "envR", "Release" }, { "envAmount", "Amount" } }, 1);
+        { "envA", "Attack" }, { "envD", "Decay" }, { "envS", "Sustain" }, { "envR", "Release" }, { "envAmount", "Amount" } }, pageMod, -1, 0);
+    group ("ENVELOPE 2", envArea, 3, { { "env2A", "Attack" }, { "env2D", "Decay" }, { "env2S", "Sustain" }, { "env2R", "Release" } }, pageMod, -1, 1);
+    group ("ENVELOPE 3", envArea, 3, { { "env3A", "Attack" }, { "env3D", "Decay" }, { "env3S", "Sustain" }, { "env3R", "Release" } }, pageMod, -1, 2);
+    group ("MACROS", { 915, 70, 265, 190 }, 4, { { "macro1", "1" }, { "macro2", "2" }, { "macro3", "3" }, { "macro4", "4" } }, always);
+
+    // HARMONY
+    group ("MORPH", { 20, 275, 270, 360 }, 3, { { "morph", "A - B - C" }, { "morphAmount", "Amount" }, { "morphTime", "Time" },
+        { "morphCurve", "Curve" }, { "morphRandom", "Random" }, { "morphVelocity", "Velocity" } }, pageHarmony, 12);
+    group ("BLOOM", { 305, 275, 270, 360 }, 3, { { "bloom", "Amount" }, { "bloomTime", "Time" }, { "bloomCurve", "Curve" },
+        { "bloomLow", "From" }, { "bloomHigh", "To" }, { "bloomDensity", "Density" } }, pageHarmony, 12);
+    group ("GLIDE", { 590, 275, 190, 360 }, 2, { { "glideTime", "Time" }, { "glideAmount", "Amount" }, { "glideCurve", "Curve" }, { "mpeRange", "MPE range" } }, pageHarmony, 12);
+    group ("CHORD AND INTERVALS", { 795, 275, 385, 360 }, 3, { { "rootLevel", "Root bass" }, { "ivAmount", "Amount" }, { "ivBalance", "Balance" },
+        { "ivSpread", "Spread" }, { "ivVoices", "Voices" }, { "ivUser", "User interval" } }, pageHarmony, 122);
+    // RHYTHM
+    group ("STEPS", { 20, 275, 560, 218 }, 1, {}, pageRhythm);
+    group ("ARPEGGIATOR", { 20, 503, 560, 132 }, 6, { { "arpRate", "Rate" }, { "arpGate", "Gate" }, { "arpSwing", "Swing" }, { "arpOctaves", "Octaves" }, { "arpVelocity", "Fixed vel." } }, pageRhythm, 0);
+    group ("GATE", { 595, 275, 585, 360 }, 7, {
+        { "gateRate", "Rate" }, { "gateSteps", "Steps" }, { "gateSwing", "Swing" }, { "gateAttack", "Attack" }, { "gateRelease", "Release" }, { "gateProb", "Chance" }, { "gateThreshold", "Threshold" },
+        { "euclidHits", "Euclid hits" }, { "euclidRotate", "Rotate" }, { "gateRes", "Resonator" }, { "gateRev", "Reverb" }, { "gateCloud", "Cloud" }, { "gateAll", "All" } }, pageRhythm, 64);
+    // FX
+    group ("FILTER AND EQ", { 20, 275, 300, 360 }, 3, { { "fxHp", "High pass" }, { "fxLp", "Low pass" }, { "fxLpRes", "Resonance" },
+        { "fxEqFreq", "EQ freq" }, { "fxEqGain", "EQ gain" }, { "fxEqQ", "EQ Q" }, { "fxTilt", "Tilt" } }, pageFx, 0);
+    group ("SATURATION", { 335, 275, 130, 360 }, 1, { { "satDrive", "Drive" }, { "satMix", "Mix" } }, pageFx, 40);
+    group ("CHORUS", { 480, 275, 200, 360 }, 2, { { "choRate", "Rate" }, { "choDepth", "Depth" }, { "choMix", "Mix" } }, pageFx, 40);
+    group ("DELAY", { 695, 275, 270, 360 }, 2, { { "dlyTime", "Time" }, { "dlyFeedback", "Feedback" }, { "dlyTone", "Tone" }, { "dlyMix", "Mix" } }, pageFx, 40);
+    group ("FINISH", { 980, 275, 200, 360 }, 2, { { "fxDuck", "Ducking" }, { "fxDuckRelease", "Duck release" }, { "fxWidth", "Width" } }, pageFx, 40);
 
     group ("SPACE", spaceArea, 5, {
         { "revSize", "Size" }, { "revDecay", "Decay" }, { "revPre", "Pre-delay" }, { "revDiffusion", "Diffusion" }, { "revDamping", "Damping" },
@@ -145,7 +177,7 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
         c.box.addItemList (choice->choices, 1);
         c.box.setTitle (choice->getName (64));
         c.link = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.state, id, c.box);
-        canvas.addAndMakeVisible (c.box);
+        body.addAndMakeVisible (c.box);
     };
     for (int i = 0; i < hs::kNumLfos; ++i)
     {
@@ -157,30 +189,77 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
         combo (l.shape, id + "Shape"); combo (l.sync, id + "Sync");
         l.retrig.link = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, id + "Retrig", l.retrig.button);
         l.retrig.button.setTooltip ("Restart this LFO with every note");
-        canvas.addAndMakeVisible (l.retrig.button);
+        body.addAndMakeVisible (l.retrig.button);
     }
     group ("MODULATION MATRIX", matrixArea, 1, {}, 1);
     for (int i = 0; i < hs::kNumModSlots; ++i)
     {
         const String id = "mod" + String (i + 1);
         auto& s = slots[(size_t) i];
-        combo (s.source, id + "Src"); combo (s.dest, id + "Dst");
+        combo (s.source, id + "Src"); combo (s.dest, id + "Dst"); combo (s.curve, id + "Crv");
+        s.curve.box.setTooltip ("Curve: linear, unipolar (0 to 1), squared, S");
         s.amount.setSliderStyle (Slider::LinearBar);
         s.link = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.state, id + "Amt", s.amount);
         s.amount.setTextValueSuffix (" %");
         s.amount.setDoubleClickReturnValue (true, 0.0);
         s.amount.setTitle ("Mod " + String (i + 1) + " Amount");
-        canvas.addAndMakeVisible (s.amount);
+        body.addAndMakeVisible (s.amount);
     }
     combo (spaceMode, "revMode"); combo (route, "route"); combo (texture, "cloudTexture");
-    for (auto* t : { &tabSound, &tabSpace, &tabCloud, &tabMod, &tabRouting }) canvas.addAndMakeVisible (t);
-    tabSound.onClick = [this] { setPage (0); };
-    tabMod.onClick   = [this] { setPage (1); };
-    tabSpace.onClick = [this] { setPage (2); };
-    tabCloud.onClick = [this] { setPage (3); };
-    tabRouting.onClick = [this] { setPage (4); };
+    for (auto& t : tabList)
+    {
+        auto* b = tabs.add (new TextButton (t.name));
+        b->onClick = [this, target = t.page] { setPage (target); };
+        canvas.addAndMakeVisible (b);
+    }
 
-    for (auto* b : { &engineOn, &reverbOn, &cloudOn, &freeze, &cloudFreeze }) canvas.addAndMakeVisible (b);
+    // HARMONY: switches and lists
+    addToggle ("morphOn", "ON", pageHarmony, { 238, 281, 44, 22 });
+    addToggle ("glideLegato", "LEGATO", pageHarmony, { 712, 281, 60, 22 });
+    addToggle ("mpeOn", "MPE", pageHarmony, { 660, 281, 48, 22 });
+    addToggle ("chordMode", "CHORD", pageHarmony, { 805, 308, 86, 24 });   addToggle ("chordMemory", "MEMORY", pageHarmony, { 897, 308, 86, 24 });
+    addToggle ("scaleOn", "SCALE", pageHarmony, { 989, 308, 86, 24 });     addToggle ("scaleSnap", "SNAP KEYS", pageHarmony, { 1081, 308, 90, 24 });
+    addCombo ("voicing", pageHarmony, { 805, 338, 118, 26 }); addCombo ("scaleRoot", pageHarmony, { 929, 338, 72, 26 }); addCombo ("scaleType", pageHarmony, { 1007, 338, 164, 26 });
+    {
+        const std::pair<const char*, const char*> intervals[] { { "ivOctave", "OCTAVE" }, { "ivFifth", "FIFTH" }, { "ivFourth", "FOURTH" }, { "ivMajor3", "MAJ 3" },
+                                                                { "ivMinor3", "MIN 3" }, { "ivMajor2", "MAJ 2" }, { "ivMinor2", "MIN 2" }, { "ivUserOn", "USER" } };
+        int i = 0;
+        for (auto& [id, name] : intervals) { addToggle (id, name, pageHarmony, { 805 + (i % 4) * 92, 370 + (i / 4) * 27, 88, 23 }); ++i; }
+    }
+    // RHYTHM
+    addToggle ("arpOn", "ON", pageRhythm, { 130, 507, 44, 22 }); addToggle ("arpHold", "HOLD", pageRhythm, { 178, 507, 52, 22 }); addToggle ("arpRetrig", "RETRIG", pageRhythm, { 234, 507, 62, 22 });
+    addCombo ("arpMode", pageRhythm, { 304, 506, 160, 24 }); addCombo ("arpSync", pageRhythm, { 470, 506, 100, 24 });
+    addToggle ("gateOn", "ON", pageRhythm, { 660, 281, 44, 22 }); addToggle ("gateHold", "HOLD", pageRhythm, { 708, 281, 52, 22 });
+    addCombo ("gateMode", pageRhythm, { 605, 309, 138, 26 }); addCombo ("gateTrigger", pageRhythm, { 749, 309, 138, 26 });
+    addCombo ("gateDirection", pageRhythm, { 893, 309, 138, 26 }); addCombo ("gateSync", pageRhythm, { 1037, 309, 134, 26 });
+    addCombo ("ratioRes", pageRhythm, { 749, 341, 138, 26 }); addCombo ("ratioRev", pageRhythm, { 893, 341, 138, 26 }); addCombo ("ratioCloud", pageRhythm, { 1037, 341, 134, 26 });
+    addButton ("RANDOM LANE", pageRhythm, { 350, 281, 104, 22 }, [this] { grid.randomise(); });
+    addButton ("RESET LANE", pageRhythm, { 460, 281, 104, 22 }, [this] { grid.clearLane(); });
+    {
+        auto list = std::make_unique<ComboBox>();
+        list->addItemList (StepGrid::patternNames(), 1);
+        list->setTextWhenNothingSelected ("Load a pattern");
+        list->setBounds (110, 280, 220, 24);
+        auto* raw = list.get();
+        raw->onChange = [this, raw] { if (raw->getSelectedId() > 0) grid.applyPattern (raw->getSelectedId() - 1); };
+        body.addChildComponent (raw);
+        items.push_back ({ std::move (list), nullptr, pageRhythm });
+    }
+    // FX
+    addCombo ("satMode", pageFx, { 345, 309, 110, 26 }); addCombo ("choMode", pageFx, { 490, 309, 180, 26 });
+    addCombo ("dlyMode", pageFx, { 705, 309, 122, 26 }); addCombo ("dlySync", pageFx, { 833, 309, 122, 26 });
+    // MOD
+    slotBank.onClick = [this] { slotView = 1 - slotView; slotBank.setButtonText (slotView == 0 ? "1-8" : "9-16"); updateVisibility(); };
+    envelopeView.onClick = [this] { envView = (envView + 1) % 3; envelopeView.setButtonText ("ENV " + String (envView + 1)); updateVisibility(); };
+    slotBank.setTooltip ("Show the other eight connections"); envelopeView.setTooltip ("Switch between the three envelopes");
+    body.addChildComponent (slotBank); body.addChildComponent (envelopeView); body.addChildComponent (cloudFreeze);
+
+    for (auto* b : { &engineOn, &reverbOn, &cloudOn, &freeze, &kill }) canvas.addAndMakeVisible (b);
+    killLink = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, "kill", kill);
+    canvas.addAndMakeVisible (random);
+    random.onClick = [this] { randomMenu(); };
+    random.setTooltip ("Vary the sound. Right-click a knob to protect it.");
+    browser.onPresetsChanged = [this] { fillPresetList(); };
     engineLink = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, "engineOn", engineOn);
     freezeLink = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, "freeze", freeze);
     reverbLink = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, "revOn", reverbOn);
@@ -189,11 +268,18 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
     canvas.addAndMakeVisible (clear);
     clear.onClick = [this] { proc.clearTail = true; };
     canvas.addAndMakeVisible (presets);
-    for (int i = 0; i < proc.getNumPrograms(); ++i) presets.addItem (proc.getProgramName (i), i + 1);
-    presets.setSelectedId (proc.getCurrentProgram() + 1, dontSendNotification);
-    presets.onChange = [this] { proc.setCurrentProgram (presets.getSelectedId() - 1); };
+    presets.onChange = [this]
+    {
+        const int i = presets.getSelectedId() - 1;
+        const auto& all = proc.presets.entries();
+        if (! isPositiveAndBelow (i, (int) all.size())) return;
+        const auto e = all[(size_t) i];
+        if (e.factory) proc.setCurrentProgram (e.index); else proc.presets.load (e);
+        if (page == pagePresets) browser.rebuild();
+    };
+    fillPresetList();
 
-    canvas.addAndMakeVisible (keys);
+    body.addAndMakeVisible (keys);
     keys.setAvailableRange (24, 108);
     keys.setColour (MidiKeyboardComponent::keyDownOverlayColourId, petrol);
     keys.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, petrol.withAlpha (0.35f));
@@ -203,7 +289,7 @@ HarmonicSpaceEditor::HarmonicSpaceEditor (HarmonicSpaceProcessor& p)
     setResizeLimits (W / 2, H / 2, W * 3 / 2, H * 3 / 2);
     getConstrainer()->setFixedAspectRatio ((double) W / H);
     setSize (W, H);
-    setPage (0);
+    setPage (pageSound);
     startTimerHz (30);
 }
 
@@ -212,24 +298,132 @@ HarmonicSpaceEditor::~HarmonicSpaceEditor() { stopTimer(); setLookAndFeel (nullp
 void HarmonicSpaceEditor::setPage (int p)
 {
     page = p;
-    tabSound.setToggleState (p == 0, dontSendNotification);
-    tabMod.setToggleState (p == 1, dontSendNotification);
-    tabSpace.setToggleState (p == 2, dontSendNotification);
-    tabCloud.setToggleState (p == 3, dontSendNotification);
-    tabRouting.setToggleState (p == 4, dontSendNotification);
-    spaceMode.box.setVisible (p == 2); route.box.setVisible (p == 4);
-    texture.box.setVisible (p == 3); cloudFreeze.setVisible (p == 3);
+    for (int i = 0; i < tabs.size(); ++i) tabs[i]->setToggleState (tabList[i].page == p, dontSendNotification);
+    if (p == pagePresets) browser.rebuild();
+    updateVisibility();
+}
+
+void HarmonicSpaceEditor::updateVisibility()
+{
+    const int p = page;
+    spaceMode.box.setVisible (p == pageSpace); route.box.setVisible (p == pageRouting);
+    texture.box.setVisible (p == pageCloud); cloudFreeze.setVisible (p == pageCloud);
+    slotBank.setVisible (p == pageMod); envelopeView.setVisible (p == pageMod);
+    grid.setVisible (p == pageRhythm); browser.setVisible (p == pagePresets);
+    for (auto& i : items) i.component->setVisible (i.page == p);
     for (auto& gr : groups)
         for (int i = 0; i < gr.count; ++i)
         {
-            knobs[(size_t) (gr.first + i)]->slider.setVisible (gr.page == p);
-            knobs[(size_t) (gr.first + i)]->label.setVisible (gr.page == p);
+            knobs[(size_t) (gr.first + i)]->slider.setVisible (visible (gr));
+            knobs[(size_t) (gr.first + i)]->label.setVisible (visible (gr));
         }
     for (auto& l : lfos)
-        for (Component* c : std::initializer_list<Component*> { &l.shape.box, &l.sync.box, &l.retrig.button }) c->setVisible (p == 1);
-    for (auto& s : slots)
-        for (Component* c : std::initializer_list<Component*> { &s.source.box, &s.dest.box, &s.amount }) c->setVisible (p == 1);
+        for (Component* c : std::initializer_list<Component*> { &l.shape.box, &l.sync.box, &l.retrig.button }) c->setVisible (p == pageMod);
+    for (int i = 0; i < hs::kNumModSlots; ++i)
+    {
+        auto& s = slots[(size_t) i];
+        for (Component* c : std::initializer_list<Component*> { &s.source.box, &s.dest.box, &s.curve.box, &s.amount }) c->setVisible (p == pageMod && i / slotsPerView == slotView);
+    }
     canvas.repaint();
+}
+
+// ---- small building blocks --------------------------------------------------------
+
+void HarmonicSpaceEditor::addToggle (const String& id, const String& name, int onPage, Rectangle<int> area)
+{
+    auto b = std::make_unique<ToggleButton> (name);
+    jassert (proc.state.getParameter (id) != nullptr);
+    b->setTitle (proc.state.getParameter (id)->getName (64));
+    b->setBounds (area);
+    body.addChildComponent (*b);
+    auto link = std::make_shared<AudioProcessorValueTreeState::ButtonAttachment> (proc.state, id, *b);
+    items.push_back ({ std::move (b), std::move (link), onPage });
+}
+
+void HarmonicSpaceEditor::addCombo (const String& id, int onPage, Rectangle<int> area)
+{
+    auto* choice = dynamic_cast<AudioParameterChoice*> (proc.state.getParameter (id));
+    jassert (choice != nullptr);
+    auto box = std::make_unique<ComboBox>();
+    box->addItemList (choice->choices, 1);
+    box->setTitle (choice->getName (64)); box->setTooltip (choice->getName (64));
+    box->setBounds (area);
+    body.addChildComponent (*box);
+    auto link = std::make_shared<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.state, id, *box);
+    items.push_back ({ std::move (box), std::move (link), onPage });
+}
+
+TextButton& HarmonicSpaceEditor::addButton (const String& name, int onPage, Rectangle<int> area, std::function<void()> action)
+{
+    auto b = std::make_unique<TextButton> (name);
+    auto& ref = *b;
+    b->setBounds (area);
+    b->onClick = std::move (action);
+    body.addChildComponent (*b);
+    items.push_back ({ std::move (b), nullptr, onPage });
+    return ref;
+}
+
+void HarmonicSpaceEditor::knobMenu (Knob& k)
+{
+    PopupMenu m;
+    const int cc = proc.midiControllerFor (k.id);
+    m.addSectionHeader (k.slider.getTitle());
+    m.addItem (1, proc.isLearning (k.id) ? "Cancel MIDI Learn" : "MIDI Learn: move a controller");
+    if (cc >= 0) m.addItem (2, "Remove MIDI CC " + String (cc));
+    m.addItem (3, "Protect from Random", true, proc.isLocked (k.id));
+    m.addSeparator();
+    m.addItem (4, "Default value");
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (k.slider), [safe = SafePointer<HarmonicSpaceEditor> (this), id = k.id] (int choice)
+    {
+        if (safe == nullptr) return;
+        auto& p = safe->proc;
+        if (choice == 1) p.startLearning (id);
+        if (choice == 2) p.forgetMidi (id);
+        if (choice == 3) p.setLocked (id, ! p.isLocked (id));
+        if (choice == 4) if (auto* q = p.state.getParameter (id)) q->setValueNotifyingHost (q->getDefaultValue());
+    });
+}
+
+void HarmonicSpaceEditor::randomMenu()
+{
+    PopupMenu m, strength;
+    m.addSectionHeader ("Vary");
+    const char* const names[] { "Harmonics", "Resonance", "Spectral Cloud", "Space, chorus and delay", "Modulation", "Rhythm and arpeggiator", "Everything" };
+    for (int i = 0; i < numElementsInArray (names); ++i) m.addItem (i + 1, names[i]);
+    for (int i = 1; i <= 4; ++i) strength.addItem (100 + i, String (i * 25) + " %", true, std::abs (randomAmount - 0.25f * (float) i) < 0.13f);
+    m.addSeparator();
+    m.addSubMenu ("Strength", strength);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (random), [safe = SafePointer<HarmonicSpaceEditor> (this)] (int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        if (choice > 100) safe->randomAmount = 0.25f * (float) (choice - 100);
+        else safe->proc.randomise ((HarmonicSpaceProcessor::RandomGroup) (choice - 1), safe->randomAmount);
+    });
+}
+
+void HarmonicSpaceEditor::fillPresetList()
+{
+    presets.clear (dontSendNotification);
+    const auto& all = proc.presets.entries();
+    bool userStarted = false;
+    for (int i = 0; i < (int) all.size(); ++i)
+    {
+        if (! all[(size_t) i].factory && ! userStarted) { presets.addSectionHeading ("User"); userStarted = true; }
+        presets.addItem (all[(size_t) i].name, i + 1);
+    }
+    presets.setText (proc.presets.currentName, dontSendNotification);
+}
+
+String HarmonicSpaceEditor::chordName() const
+{
+    const int root = proc.chordRoot.load(), type = proc.chordType.load();
+    if (root < 0 || type == hs::kChordNone) return {};
+    static const char* const notes[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const String name (notes[root % 12]);
+    if (type == hs::kChordCluster) return name + " Cluster";
+    if (type == hs::kChordCustom)  return name + " Custom";
+    return isPositiveAndBelow (type, (int) hs::kChords.size()) ? name + " " + hs::kChords[(size_t) type].name : String();
 }
 
 void HarmonicSpaceEditor::paint (Graphics& g) { g.fillAll (anthracite); }
@@ -238,15 +432,21 @@ void HarmonicSpaceEditor::resized()
 {
     canvas.setBounds (0, 0, W, H);
     canvas.setTransform (AffineTransform::scale ((float) getWidth() / W, (float) getHeight() / H));
-    int x = 248;
-    for (auto [t, width] : std::initializer_list<std::pair<Component*, int>> { { &tabSound, 64 }, { &tabSpace, 60 }, { &tabCloud, 64 }, { &tabMod, 50 }, { &tabRouting, 78 } })
-    { t->setBounds (x, 20, width, 30); x += width + 4; }
-    presets.setBounds (596, 20, 138, 30);
-    engineOn.setBounds (744, 20, 88, 30);
-    reverbOn.setBounds (836, 20, 64, 30);
-    cloudOn.setBounds (904, 20, 56, 30);
-    freeze.setBounds (964, 20, 62, 30);
-    clear.setBounds (1030, 20, 56, 30);
+    body.setBounds (0, headerHeight, W, H - headerHeight);
+    int x = 20;
+    for (int i = 0; i < tabs.size(); ++i) { tabs[i]->setBounds (x, 64, tabList[i].width, 30); x += tabList[i].width + 13; }
+    presets.setBounds (256, 18, 230, 30);
+    random.setBounds (494, 18, 86, 30);
+    engineOn.setBounds (596, 18, 96, 30);
+    reverbOn.setBounds (696, 18, 70, 30);
+    cloudOn.setBounds (770, 18, 62, 30);
+    freeze.setBounds (848, 18, 70, 30);
+    clear.setBounds (922, 18, 66, 30);
+    kill.setBounds (992, 18, 56, 30);
+    grid.setBounds (30, 310, 540, 176);
+    browser.setBounds (pageArea);
+    slotBank.setBounds (matrixArea.getRight() - 64, 281, 54, 22);
+    envelopeView.setBounds (envArea.getRight() - 72, 281, 62, 22);
     cloudFreeze.setBounds (specArea.getRight() - 82, 281, 72, 24);
     texture.box.setBounds (texArea.getX() + 10, 312, texArea.getWidth() - 20, 28);
     spaceMode.box.setBounds (spaceArea.getRight() - 160, 281, 150, 26);
@@ -257,9 +457,10 @@ void HarmonicSpaceEditor::resized()
     {
         if (gr.count == 0) continue;
         auto in = gr.area.withTrimmedTop (32).reduced (8, 4);
-        if (gr.page >= 2) in.removeFromTop (gr.area == texArea ? 60 : 12);
+        if (gr.inset >= 0) in.removeFromTop (gr.inset);
+        else if (gr.page >= 2) in.removeFromTop (gr.area == texArea ? 60 : 12);
         if (gr.area == envArea) in.removeFromTop (108);
-        else if (gr.page == 1) in = in.removeFromRight (92).withSizeKeepingCentre (92, 118);
+        else if (gr.page == pageMod) in = in.removeFromRight (92).withSizeKeepingCentre (92, 118);
         const int rows = (gr.count + gr.columns - 1) / gr.columns, w = in.getWidth() / gr.columns, h = in.getHeight() / rows;
         for (int i = 0; i < gr.count; ++i)
         {
@@ -281,10 +482,11 @@ void HarmonicSpaceEditor::resized()
     for (int i = 0; i < hs::kNumModSlots; ++i)
     {
         auto& s = slots[(size_t) i];
-        const int y = slotTop + 4 + i * slotStep;
-        s.source.box.setBounds (832, y, 112, 28);
-        s.dest.box.setBounds (950, y, 112, 28);
-        s.amount.setBounds (1068, y, 100, 28);
+        const int y = slotTop + 4 + (i % slotsPerView) * slotStep;
+        s.source.box.setBounds (830, y, 104, 28);
+        s.dest.box.setBounds (938, y, 110, 28);
+        s.curve.box.setBounds (1052, y, 50, 28);
+        s.amount.setBounds (1106, y, 66, 28);
     }
 }
 
@@ -298,48 +500,62 @@ void HarmonicSpaceEditor::timerCallback()
     const int c = proc.midiCount.load();
     midiLight = c != lastMidi ? 1.0f : midiLight * 0.85f;
     lastMidi = c;
-    if (presets.getSelectedId() != proc.getCurrentProgram() + 1)
-        presets.setSelectedId (proc.getCurrentProgram() + 1, dontSendNotification);
-    canvas.repaint (display);
-    if (page == 4)
+    if (presets.getText() != proc.presets.currentName) presets.setText (proc.presets.currentName, dontSendNotification);
+    body.repaint (display);
+    for (auto& k : knobs)
+        if (k->slider.isVisible())
+        {
+            const auto wanted = proc.isLearning (k->id) ? warn : proc.isLocked (k->id) ? petrolLight : dim;
+            if (k->label.findColour (Label::textColourId) != wanted) k->label.setColour (Label::textColourId, wanted);
+        }
+    if (page == pageRhythm)
+    {
+        grid.repaint();
+        for (auto [rate, sync] : std::initializer_list<std::pair<const char*, const char*>> { { "Gate Rate", "gateSync" }, { "Arp Rate", "arpSync" } })
+            knobFor (rate).setEnabled (param (sync) < 0.5f);
+    }
+    if (page == pageFx) knobFor ("Delay Time").setEnabled (param ("dlySync") < 0.5f);
+    if (page == pageHarmony) body.repaint (930, 280, 240, 24);
+    if (page == pageRouting)
     {
         const bool hybrid = param ("route") > 1.5f;     // the sends are fixed in the other two
         for (auto* n : { "Send Input", "Send Resonator", "Input to Cloud", "Resonator to Cloud", "Reverb to Cloud" }) knobFor (n).setEnabled (hybrid);
-        canvas.repaint (flowArea.withTrimmedTop (34));
+        body.repaint (flowArea.withTrimmedTop (34));
     }
-    if (page == 1)
+    if (page == pageMod)
     {
-        canvas.repaint (envCurve);
+        body.repaint (envCurve);
         for (int i = 0; i < hs::kNumLfos; ++i)
         {
-            canvas.repaint (lfoWave (i));
+            body.repaint (lfoWave (i));
             // A synced LFO ignores its Rate knob, so show that.
             const bool synced = param ("lfo" + String (i + 1) + "Sync") > 0.5f;
             for (auto& gr : groups)
                 if (gr.area == lfoArea (i)) knobs[(size_t) gr.first]->slider.setEnabled (! synced);
         }
     }
-    canvas.repaint (1090, 10, 110, 50);
+    canvas.repaint (1060, 8, 140, 50);
 }
 
-void HarmonicSpaceEditor::paintCanvas (Graphics& g)
+void HarmonicSpaceEditor::paintHeader (Graphics& g)
 {
-    g.setColour (text);        g.setFont (font (24.0f, true));
-    g.drawText ("HARMONIC SPACE", 20, 14, 232, 40, Justification::centredLeft);
+    g.setColour (text); g.setFont (font (24.0f, true));
+    g.drawText ("HARMONIC SPACE", 20, 12, 232, 40, Justification::centredLeft);
     g.setFont (font (13.0f));
-    g.setColour (petrolLight.withAlpha (0.15f + 0.85f * midiLight)); g.fillEllipse (1096, 30, 10, 10);
-    g.setColour (dim); g.drawText ("MIDI", 1109, 20, 34, 30, Justification::centredLeft);
-
-    // meters
+    g.setColour (petrolLight.withAlpha (0.15f + 0.85f * midiLight)); g.fillEllipse (1066, 28, 10, 10);
+    g.setColour (dim); g.drawText ("MIDI", 1080, 18, 34, 30, Justification::centredLeft);
     auto meter = [&g] (int y, float v)
     {
         const float db = Decibels::gainToDecibels (v, -60.0f);
-        g.setColour (dark); g.fillRect (1144, y, 36, 5);
-        g.setColour (db > -0.1f ? Colour (0xffd9603f) : petrol);
-        g.fillRect (1144.0f, (float) y, 36.0f * jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f), 5.0f);
+        g.setColour (dark); g.fillRect (1116, y, 64, 5);
+        g.setColour (db > -0.1f ? warn : petrol);
+        g.fillRect (1116.0f, (float) y, 64.0f * jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f), 5.0f);
     };
-    meter (27, proc.peakIn.load()); meter (38, proc.peakOut.load());
+    meter (26, proc.peakIn.load()); meter (37, proc.peakOut.load());
+}
 
+void HarmonicSpaceEditor::paintBody (Graphics& g)
+{
     // spectrum: real energy stored in the resonators
     g.setColour (dark); g.fillRoundedRectangle (display.toFloat(), 5.0f);
     const auto plot = display.reduced (14, 10).withTrimmedBottom (18).toFloat();
@@ -368,7 +584,7 @@ void HarmonicSpaceEditor::paintCanvas (Graphics& g)
 
     for (auto& gr : groups)
     {
-        if (gr.page != page) continue;
+        if (! visible (gr)) continue;
         const auto r = gr.area.toFloat();
         g.setGradientFill (ColourGradient (panel.brighter (0.06f), 0, r.getY(), panel, 0, r.getBottom(), false));
         g.fillRoundedRectangle (r, 5.0f);
@@ -376,8 +592,18 @@ void HarmonicSpaceEditor::paintCanvas (Graphics& g)
         g.setColour (petrolLight); g.setFont (font (14.0f, true));
         g.drawText (gr.title, gr.area.withHeight (30).withTrimmedLeft (14), Justification::centredLeft);
     }
-    if (page == 1) paintModulation (g);
-    if (page == 4) paintRouting (g);
+    if (page == pageMod) paintModulation (g);
+    if (page == pageRouting) paintRouting (g);
+    if (page == pageHarmony)
+    {
+        g.setColour (text); g.setFont (font (14.0f, true));
+        g.drawText (chordName(), 930, 280, 240, 24, Justification::centredRight);
+    }
+    if (page == pageRhythm)
+    {
+        g.setColour (dim); g.setFont (font (12.0f));
+        g.drawText ("Speed: Resonator, Reverb, Cloud", 605, 341, 140, 26, Justification::centredLeft);
+    }
 }
 
 Slider& HarmonicSpaceEditor::knobFor (const char* title)
@@ -430,7 +656,8 @@ void HarmonicSpaceEditor::paintModulation (Graphics& g)
     // ADSR drawn with the times of the knobs; the dot is the envelope of the latest note.
     g.setColour (dark); g.fillRoundedRectangle (envCurve.toFloat(), 4.0f);
     const auto r = envCurve.reduced (8).toFloat();
-    const float a = std::sqrt (param ("envA")), d = std::sqrt (param ("envD")), rel = std::sqrt (param ("envR")), sus = param ("envS");
+    const String env = envView == 0 ? String ("env") : "env" + String (envView + 1);
+    const float a = std::sqrt (param (env + "A")), d = std::sqrt (param (env + "D")), rel = std::sqrt (param (env + "R")), sus = param (env + "S");
     const float unit = r.getWidth() / (a + d + rel + 0.6f);
     auto y = [&r] (float v) { return r.getBottom() - v * r.getHeight(); };
     Path p; p.startNewSubPath (r.getX(), y (0));
@@ -438,14 +665,14 @@ void HarmonicSpaceEditor::paintModulation (Graphics& g)
     for (int i = 1; i <= 24; ++i) p.lineTo (x + d * unit * (float) i / 24, y (sus + (1 - sus) * std::exp (-5.0f * (float) i / 24)));
     x += (d + 0.6f) * unit; p.lineTo (x, y (sus));
     for (int i = 1; i <= 24; ++i) p.lineTo (x + rel * unit * (float) i / 24, y (sus * std::exp (-5.0f * (float) i / 24)));
-    const bool active = param ("envAmount") > 0.0005f;
+    const bool active = envView > 0 || param ("envAmount") > 0.0005f;
     g.setColour (active ? petrolLight : edge.brighter (0.2f)); g.strokePath (p, PathStrokeType (2.0f));
     if (! active)
     {
         g.setColour (text); g.setFont (font (13.0f));
         g.drawText ("Turn up Amount to shape the level", r.withTrimmedLeft (r.getWidth() * 0.12f).withHeight (18), Justification::centredRight);
     }
-    g.setColour (text.withAlpha (0.5f)); g.drawHorizontalLine (roundToInt (y (proc.envelope.load())), r.getX(), r.getRight());
+    if (envView == 0) { g.setColour (text.withAlpha (0.5f)); g.drawHorizontalLine (roundToInt (y (proc.envelope.load())), r.getX(), r.getRight()); }
 
     for (int i = 0; i < hs::kNumLfos; ++i)
     {
@@ -469,7 +696,8 @@ void HarmonicSpaceEditor::paintModulation (Graphics& g)
         g.fillEllipse (Rectangle<float> (7, 7).withCentre ({ px, in.getCentreY() - proc.lfoOutput[(size_t) i].load() * in.getHeight() * 0.5f }));
     }
     g.setColour (dim); g.setFont (font (12.0f));
-    g.drawText ("Source", 836, 306, 100, 18, Justification::centredLeft);
-    g.drawText ("Destination", 954, 306, 100, 18, Justification::centredLeft);
-    g.drawText ("Amount", 1068, 306, 100, 18, Justification::centred);
+    g.drawText ("Source", 834, 306, 100, 18, Justification::centredLeft);
+    g.drawText ("Destination", 942, 306, 100, 18, Justification::centredLeft);
+    g.drawText ("Curve", 1052, 306, 50, 18, Justification::centred);
+    g.drawText ("Amount", 1106, 306, 66, 18, Justification::centred);
 }

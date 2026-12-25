@@ -42,6 +42,27 @@ struct ResonatorParams
     double envSustain  = 0.7;   // 0..1
     double envRelease  = 1.0;   // s
     double envAmount   = 0.0;   // 0 = natural resonance only, 1 = fully shaped by the ADSR
+    // Harmonic Morph: A natural, B expanded, C inharmonic
+    bool   morphOn       = false;
+    double morph         = 0.0;   // 0 = A, 1 = B, 2 = C
+    double morphAmount   = 1.0;   // 0..1, how far the partials follow the morph
+    double morphTime     = 0.05;  // s for the way from A to C
+    double morphCurve    = 0.0;   // -1..1
+    double morphRandom   = 0.0;   // 0..1, slow wandering around the position
+    double morphVelocity = 0.0;   // -1..1
+    // Resonance Bloom: chosen partials grow after the note instead of only decaying
+    double bloom         = 0.0;   // 0..1
+    double bloomTime     = 2.0;   // s
+    double bloomCurve    = 0.0;   // -1..1
+    double bloomLow      = 1.0;   // first partial
+    double bloomHigh     = 64.0;  // last partial
+    double bloomDensity  = 1.0;   // 0..1
+    // Glide
+    double glideTime     = 0.0;   // s
+    double glideAmount   = 1.0;   // 0..1, part of the interval that is glided
+    double glideCurve    = 0.0;   // -1..1
+    bool   glideLegato   = false; // only while another key is held
+
     int    maxTails    = 24;    // 0..32 released voices allowed to ring
     bool   freeze      = false; // hold current resonances for ever, ignore input
 };
@@ -56,6 +77,9 @@ public:
     void setModulation (const ModParams& p) noexcept { mod.setParams (p); }
     void setTransport (const Transport& t) noexcept { mod.setTransport (t); }
     const ModMatrix& modulation() const noexcept { return mod; }
+    ModMatrix& modulation() noexcept { return mod; }
+    void setGroups (const std::array<double, 4>& g) noexcept { groups = g; }   // rhythmic gate: partials 1, 5, 9 ... = group 0
+    double morphPosition() const noexcept { return morphNow; }
     double envelope() const noexcept { return newestEnv; }   // of the latest note
 
     void noteOn  (int channel, int note, float velocity) noexcept;
@@ -83,9 +107,9 @@ private:
     struct alignas (64) Voice
     {
         // per partial, structure of arrays
-        alignas (64) std::array<double, kMaxPartials> cr, ci, gl, gr;
+        alignas (64) std::array<double, kMaxPartials> cr, ci, gl, gr, bloomFrom, bloomTo;
         alignas (64) std::array<double, kMaxPartials> reL, imL, reR, imR;
-        double f0 = 0, gate = 0, gateTarget = 0, vel = 1, poly = 0, energy = 0, env = 0;
+        double f0 = 0, gate = 0, gateTarget = 0, vel = 1, poly = 0, energy = 0, env = 0, bloomAge = 0, glideStart = 0, glidePos = 1;
         bool envDecaying = false;
         std::uint64_t age = 0;
         int channel = 1, note = 0, active = 0;
@@ -93,6 +117,9 @@ private:
     };
 
     void updateSources() noexcept;
+    void updateMorph (double seconds) noexcept;
+    void updateMovement (Voice&, double seconds) noexcept;
+    double voicePitch (const Voice&) const noexcept;
     void computeLevels (const ResonatorParams&, double motion, std::array<double, kMaxPartials>&, bool normalise) noexcept;
     void applyEnvelope (Voice&, int n) noexcept;
     void updateShared (double seconds) noexcept;
@@ -105,6 +132,10 @@ private:
 
     ResonatorParams target, cur, eff;   // wanted, smoothed, smoothed + modulation
     ModMatrix mod;
+    std::array<double, 4> groups { 1, 1, 1, 1 };
+    std::array<double, kMaxPartials> morphRatio {};     // extra factor on the partial frequencies
+    double morphNow = 0, bloomNow = 0, lastVelocity = 0;
+    int lastNote = -1;
     std::vector<Voice> voices;
     std::array<double, kMaxPartials> ratio {}, base {}, amp {}, ampFrom {}, panL {}, panR {};
     std::array<double, kMaxPartials> rndPitch {}, rndLevel {}, rndOrder {}, rndPhase {};

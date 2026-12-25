@@ -52,6 +52,8 @@ public:
     void clearNow() noexcept { wipe(); clearing = false; muteGain = 1; }   // only while nobody listens
     void setParams (const CloudParams& p) noexcept { target = p; }
 
+    void setGroups (const std::array<double, 4>& g) noexcept { groups = g; }   // rhythmic gate: four sets of bands
+
     void noteOn (int channel, int note) noexcept;
     void noteOff (int channel, int note) noexcept;
     void sustain (int channel, bool down) noexcept;
@@ -119,6 +121,7 @@ private:
     std::array<double, 17> bend {}, bendUsed {};
     std::array<bool, 17> pedal {};
     int keysDown = 0;
+    std::array<double, 4> groups { 1, 1, 1, 1 };
     bool combDirty = false, combActive = false;
 };
 } // namespace hs

@@ -9,9 +9,10 @@ int main (int argc, char** argv)
     p.setCurrentProgram (argc > 2 ? String (argv[2]).getIntValue() : 1);
     p.prepareToPlay (48000, 512);
     std::unique_ptr<AudioProcessorEditor> e (p.createEditor());
-    if (argc > 3)                   // open the MODULATION page
-        for (auto* c : e->getChildComponent (0)->getChildren())
-            if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == argv[3]) b->onClick();
+    if (argc > 3)                   // open the page with this name
+        for (auto* child : e->getChildren())
+            for (auto* c : child->getChildren())
+                if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == argv[3] && b->onClick) b->onClick();
     MidiBuffer m;
     for (int n : { 45, 52, 60 }) m.addEvent (MidiMessage::noteOn (1, n, 0.9f), 0);
     Random r (1);
@@ -26,7 +27,7 @@ int main (int argc, char** argv)
         MessageManager::getInstance()->runDispatchLoopUntil (35);
     }
     auto image = e->createComponentSnapshot (e->getLocalBounds());
-    e->setSize (600, 380);          // smallest size must lay out as well
+    e->setSize (600, 400);          // smallest size must lay out as well
     if (argc > 1) { File f (File::getCurrentWorkingDirectory().getChildFile (argv[1])); f.deleteFile(); FileOutputStream o (f); PNGImageFormat().writeImageToStream (image, o); }
     std::cout << "editor ok " << image.getWidth() << " x " << image.getHeight() << std::endl;
     return 0;

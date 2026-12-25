@@ -66,6 +66,7 @@ void SpectralCloud::reset() noexcept
 {
     wipe();
     tick = frameTick = frame = inPos = outPos = 0; tapePos = 0; untilNext = 0; seed = 1;
+    groups.fill (1);
     rotPhase = time = 0; muteGain = 1; clearing = wasFrozen = frozenNow = false;
     for (auto& k : keys) k.fill (0);
     bend.fill (0); bendUsed.fill (0); pedal.fill (false); keysDown = 0; combDirty = combActive = false;
@@ -254,7 +255,7 @@ void SpectralCloud::shape (int channel) noexcept
             m += std::min (1.0, 3 * smear) * (s - m);
         }
         if (m < 1e-8) continue;
-        m *= 1.0 - cur.focus * (1.0 - comb[i]);
+        m *= (1.0 - cur.focus * (1.0 - comb[i])) * groups[(size_t) ((int) (logPos[i] * 24) & 3)];
         if (cur.rotate > 0)
             m *= 1.0 - cur.rotate * (0.5 - 0.5 * std::cos (2 * pi * (2.0 * logPos[i] - rotPhase + 0.5 * channel)));
         if (cur.drift > 0)
